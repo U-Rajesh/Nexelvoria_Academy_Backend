@@ -36,6 +36,7 @@ interface RawUserRow {
   NormalizedMobile: string | null;
   AccountStatus: string;
   RoleCode: string | null;
+  InstituteId?: number | bigint | null;
   CreatedAt: Date;
 }
 
@@ -60,6 +61,7 @@ const mapRowToUser = (row: RawUserRow): User => {
     mobile: row.MobileNumber || "",
     role,
     status,
+    ...(row.InstituteId !== null && row.InstituteId !== undefined ? { instituteId: String(row.InstituteId) } : {}),
     createdAt: row.CreatedAt.toISOString(),
   };
 };
@@ -96,10 +98,14 @@ export class SqlServerUserRepository implements UserRepository {
           u.NormalizedMobile,
           u.AccountStatus,
           u.CreatedAt,
-          r.RoleCode
+          r.RoleCode,
+          COALESCE(ap.InstituteId, tp.InstituteId, sp.InstituteId) AS InstituteId
         FROM dbo.NXA_Users u
         LEFT JOIN dbo.NXA_UserRoles ur ON ur.UserId = u.UserId
         LEFT JOIN dbo.NXA_Roles r ON r.RoleId = ur.RoleId
+        LEFT JOIN dbo.NXA_AdminProfiles ap ON ap.UserId = u.UserId
+        LEFT JOIN dbo.NXA_TeacherProfiles tp ON tp.UserId = u.UserId
+        LEFT JOIN dbo.NXA_StudentProfiles sp ON sp.UserId = u.UserId
         WHERE (
           ${isNumeric ? "u.UserId = CAST(@idParam AS BIGINT)" : "CAST(u.PublicUserId AS NVARCHAR(100)) = @idParam"}
         )
@@ -135,10 +141,14 @@ export class SqlServerUserRepository implements UserRepository {
           u.NormalizedMobile,
           u.AccountStatus,
           u.CreatedAt,
-          r.RoleCode
+          r.RoleCode,
+          COALESCE(ap.InstituteId, tp.InstituteId, sp.InstituteId) AS InstituteId
         FROM dbo.NXA_Users u
         LEFT JOIN dbo.NXA_UserRoles ur ON ur.UserId = u.UserId
         LEFT JOIN dbo.NXA_Roles r ON r.RoleId = ur.RoleId
+        LEFT JOIN dbo.NXA_AdminProfiles ap ON ap.UserId = u.UserId
+        LEFT JOIN dbo.NXA_TeacherProfiles tp ON tp.UserId = u.UserId
+        LEFT JOIN dbo.NXA_StudentProfiles sp ON sp.UserId = u.UserId
         WHERE (u.NormalizedEmail = @normalizedEmail OR LOWER(u.Email) = @normalizedEmail)
           AND u.DeletedAt IS NULL
       `;
@@ -172,10 +182,14 @@ export class SqlServerUserRepository implements UserRepository {
           u.NormalizedMobile,
           u.AccountStatus,
           u.CreatedAt,
-          r.RoleCode
+          r.RoleCode,
+          COALESCE(ap.InstituteId, tp.InstituteId, sp.InstituteId) AS InstituteId
         FROM dbo.NXA_Users u
         LEFT JOIN dbo.NXA_UserRoles ur ON ur.UserId = u.UserId
         LEFT JOIN dbo.NXA_Roles r ON r.RoleId = ur.RoleId
+        LEFT JOIN dbo.NXA_AdminProfiles ap ON ap.UserId = u.UserId
+        LEFT JOIN dbo.NXA_TeacherProfiles tp ON tp.UserId = u.UserId
+        LEFT JOIN dbo.NXA_StudentProfiles sp ON sp.UserId = u.UserId
         WHERE (u.MobileNumber = @mobile OR u.NormalizedMobile = @mobile OR u.NormalizedMobile LIKE '%' + @mobile)
           AND u.DeletedAt IS NULL
       `;
@@ -398,11 +412,15 @@ export class SqlServerUserRepository implements UserRepository {
       const isNumeric = /^[0-9]+$/.test(id);
       req.input("idParam", sql.NVarChar(100), id);
       req.input("fullName", sql.NVarChar(150), input.name !== undefined ? input.name.trim() : existing.name);
+      req.input("email", sql.NVarChar(254), input.email !== undefined ? input.email.trim() : existing.email);
+      req.input("normalizedEmail", sql.NVarChar(254), input.email !== undefined ? input.email.trim().toLowerCase() : existing.email.toLowerCase());
       req.input("mobileNumber", sql.VarChar(20), input.mobile !== undefined ? input.mobile.trim() : existing.mobile);
 
       const query = `
         UPDATE dbo.NXA_Users
            SET FullName = @fullName,
+               Email = @email,
+               NormalizedEmail = @normalizedEmail,
                MobileNumber = @mobileNumber,
                UpdatedAt = SYSUTCDATETIME()
          WHERE (

@@ -2,7 +2,8 @@ import { Router, type RequestHandler } from "express";
 import { CertificateController } from "./certificate.controller";
 import { CertificateService } from "./certificate.service";
 import type { CertificateRepository } from "./certificate.repository";
-import { requireRoles } from "../../middleware/authorize.middleware";
+import { requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { ADMIN_ROLES } from "../../contracts/user.contract";
 
 export interface CertificateRoutesOptions {
@@ -26,7 +27,7 @@ export function createCertificateRoutes(options: CertificateRoutesOptions): Rout
   router.get("/eligibility/:courseId", ...studentGuards, controller.checkEligibility);
 
   // Admin / Super Admin endpoints
-  router.get("/admin/all", ...adminGuards, controller.getAll);
+  router.get("/admin/all", ...adminGuards, requirePermission(PERMISSIONS.CERTIFICATE_VIEW), controller.getAll);
   router.post("/issue", ...adminGuards, controller.issue);
   router.post("/:id/revoke", ...adminGuards, controller.revoke);
 

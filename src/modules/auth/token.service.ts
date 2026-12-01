@@ -84,6 +84,8 @@ export interface AccessTokenClaims {
   exp: number;
   iss: string;
   aud: string;
+  /** Institute tenancy id for scoped staff (admin, teacher). */
+  instituteId?: string | undefined;
 }
 
 /** What a caller must supply to mint a token. */
@@ -98,6 +100,7 @@ export interface IssueAccessTokenInput {
    */
   role: UserRole;
   sessionId: string;
+  instituteId?: string | undefined;
 }
 
 /** A freshly minted access token. */
@@ -145,12 +148,25 @@ export const issueAccessToken = (input: IssueAccessTokenInput): IssuedAccessToke
     throw new Error(`Refusing to issue an access token for role "${input.role}".`);
   }
 
-  if (input.userId.trim() === "" || input.sessionId.trim() === "") {
+  if (
+    !input.userId ||
+    typeof input.userId !== "string" ||
+    input.userId.trim() === "" ||
+    !input.sessionId ||
+    typeof input.sessionId !== "string" ||
+    input.sessionId.trim() === ""
+  ) {
     throw new Error("Refusing to issue an access token without a user id and session id.");
   }
 
   const token = jwt.sign(
-    { role: input.role, sid: input.sessionId },
+    {
+      role: input.role,
+      sid: input.sessionId,
+      ...(input.instituteId && typeof input.instituteId === "string" && input.instituteId.trim() !== ""
+        ? { instituteId: input.instituteId.trim() }
+        : {}),
+    },
     env.JWT_SECRET,
     {
       algorithm: JWT_ALGORITHM,
@@ -258,9 +274,21 @@ export const verifyAccessToken = (token: unknown): AccessTokenVerification => {
     return { valid: false, reason: "invalid_role" };
   }
 
+  const instituteId =
+    typeof payload["instituteId"] === "string" ? payload["instituteId"] : undefined;
+
   return {
     valid: true,
-    claims: { sub, role: role as UserRole, sid, iat, exp, iss, aud },
+    claims: {
+      sub,
+      role: role as UserRole,
+      sid,
+      iat,
+      exp,
+      iss,
+      aud,
+      ...(instituteId ? { instituteId } : {}),
+    },
   };
 };
 

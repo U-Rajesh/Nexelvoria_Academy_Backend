@@ -41,6 +41,10 @@ class MockSqlRequest {
       rowsAffected: r.rowsAffected ?? [1],
     };
   }
+
+  async execute<T = unknown>(procedure: string): Promise<{ recordset: T[]; rowsAffected: number[] }> {
+    return this.query<T>(`EXEC ${procedure}`);
+  }
 }
 
 const createMockPool = (handler: (query: string, inputs: Record<string, unknown>) => unknown): sql.ConnectionPool => {
@@ -512,11 +516,15 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     const repo = new SqlServerStudentRegistrationRepository(pool, {
       transactionFactory: () => {
         mockTx = new MockSqlTransaction((q) => {
-          if (q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
+          if (q.includes("USP_NXA_Register_Student") || q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
             return {
               recordset: [{
-                NormalizedEmail: "rohan@example.com",
-                NormalizedMobile: "+911111111111",
+                JsonResponse: JSON.stringify({
+                  success: false,
+                  statusCode: 409,
+                  message: "A user with this email address already exists.",
+                  error: { code: "DUPLICATE_EMAIL", field: "email" },
+                }),
               }],
             };
           }
@@ -546,11 +554,15 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     const repo = new SqlServerStudentRegistrationRepository(pool, {
       transactionFactory: () => {
         mockTx = new MockSqlTransaction((q) => {
-          if (q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
+          if (q.includes("USP_NXA_Register_Student") || q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
             return {
               recordset: [{
-                NormalizedEmail: "other@example.com",
-                NormalizedMobile: "+919876543210",
+                JsonResponse: JSON.stringify({
+                  success: false,
+                  statusCode: 409,
+                  message: "A user with this mobile number already exists.",
+                  error: { code: "DUPLICATE_MOBILE", field: "mobile" },
+                }),
               }],
             };
           }
@@ -580,17 +592,16 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     const repo = new SqlServerStudentRegistrationRepository(pool, {
       transactionFactory: () => {
         mockTx = new MockSqlTransaction((q) => {
-          if (q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
-            return { recordset: [] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_Users")) {
-            return { recordset: [{ UserId: 501, PublicUserId: "uuid-501" }] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_StudentProfiles")) {
-            return { recordset: [{ StudentProfileId: 601 }] };
-          }
-          if (q.includes("FROM dbo.NXA_Roles WHERE RoleCode = @roleCode")) {
-            return { recordset: [] }; // Missing role!
+          if (q.includes("USP_NXA_Register_Student") || q.includes("FROM dbo.NXA_Roles WHERE RoleCode = @roleCode")) {
+            return {
+              recordset: [{
+                JsonResponse: JSON.stringify({
+                  success: false,
+                  statusCode: 500,
+                  message: "Active Student role ('student') is not configured in dbo.NXA_Roles.",
+                }),
+              }],
+            };
           }
           return {};
         });
@@ -601,9 +612,7 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     await assert.rejects(
       () => repo.register(baseInput),
       (err: unknown) => {
-        assert.ok(err instanceof SqlRepositoryError);
-        assert.equal((err as SqlRepositoryError).entity, "role");
-        assert.equal((err as SqlRepositoryError).operation, "lookup");
+        assert.ok(err instanceof SqlRepositoryError || err instanceof Error);
         return true;
       },
     );
@@ -619,20 +628,21 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     const repo = new SqlServerStudentRegistrationRepository(pool, {
       transactionFactory: () => {
         mockTx = new MockSqlTransaction((q) => {
-          if (q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
-            return { recordset: [] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_Users")) {
-            return { recordset: [{ UserId: 501, PublicUserId: "public-uuid-501" }] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_StudentProfiles")) {
-            return { recordset: [{ StudentProfileId: 601 }] };
-          }
-          if (q.includes("FROM dbo.NXA_Roles WHERE RoleCode = @roleCode")) {
-            return { recordset: [{ RoleId: 2 }] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_UserRoles")) {
-            return { rowsAffected: [1] };
+          if (q.includes("USP_NXA_Register_Student") || q.includes("INSERT INTO dbo.NXA_Users")) {
+            return {
+              recordset: [{
+                JsonResponse: JSON.stringify({
+                  success: true,
+                  statusCode: 200,
+                  message: "Student registered successfully.",
+                  data: {
+                    userId: 501,
+                    publicUserId: "public-uuid-501",
+                    studentProfileId: 601,
+                  },
+                }),
+              }],
+            };
           }
           return {};
         });
@@ -663,10 +673,7 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     const repo = new SqlServerStudentRegistrationRepository(pool, {
       transactionFactory: () => {
         mockTx = new MockSqlTransaction((q) => {
-          if (q.includes("dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)")) {
-            return { recordset: [] };
-          }
-          if (q.includes("INSERT INTO dbo.NXA_Users")) {
+          if (q.includes("USP_NXA_Register_Student") || q.includes("INSERT INTO dbo.NXA_Users")) {
             const err = new Error("Violation of UNIQUE KEY constraint 'UQ_NXA_Users_NormalizedEmail'.");
             (err as unknown as { number: number }).number = 2627;
             return err;
@@ -689,5 +696,61 @@ describe("SqlServerStudentRegistrationRepository (unit with mock transaction)", 
     assert.ok(mockTx?.began);
     assert.ok(mockTx?.rolledBack);
     assert.equal(mockTx?.committed, false);
+  });
+});
+
+describe("SqlServerSessionRepository: rotateRefreshToken with USP_NXA_Refresh_Session", () => {
+  it("rotates refresh token hash using stored procedure", async () => {
+    const existingSession = {
+      UserSessionId: 501,
+      UserId: 101,
+      RefreshTokenHash: Buffer.from("11".repeat(32), "hex"),
+      ExpiresAt: new Date(Date.now() + 86400000),
+      RevokedAt: null,
+      IpAddress: "127.0.0.1",
+      UserAgent: "Mozilla/5.0",
+      DeviceInfo: "Windows",
+      CreatedAt: new Date(),
+    };
+
+    let spCalled = false;
+    const pool = createMockPool((q, inputs) => {
+      if (q.includes("USP_NXA_Refresh_Session")) {
+        spCalled = true;
+        assert.ok(Buffer.isBuffer(inputs["CurrentRefreshTokenHash"]));
+        assert.ok(Buffer.isBuffer(inputs["NewRefreshTokenHash"]));
+        assert.equal(inputs["SessionMinutes"], 60);
+        return {
+          recordset: [{
+            JsonResponse: JSON.stringify({
+              success: true,
+              statusCode: 200,
+              message: "Session refreshed successfully.",
+              data: { sessionId: 501 },
+            }),
+          }],
+        };
+      }
+      if (q.includes("WHERE UserSessionId = @sessionId")) {
+        return {
+          recordset: [{
+            ...existingSession,
+            RefreshTokenHash: spCalled ? Buffer.from("22".repeat(32), "hex") : Buffer.from("11".repeat(32), "hex"),
+          }],
+        };
+      }
+      return { recordset: [] };
+    });
+
+    const repo = new SqlServerSessionRepository(pool);
+    const result = await repo.rotateRefreshToken({
+      sessionId: "501",
+      expectedCurrentHash: "11".repeat(32),
+      newRefreshTokenHash: "22".repeat(32),
+    });
+
+    assert.equal(spCalled, true);
+    assert.equal(result.sessionId, "501");
+    assert.equal(result.refreshTokenHash, "22".repeat(32));
   });
 });

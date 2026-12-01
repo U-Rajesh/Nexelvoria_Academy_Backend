@@ -19,6 +19,7 @@ import {
 } from "../../repositories/repository.errors";
 import { SessionNotActiveError } from "./session.errors";
 import { getSqlServerPool } from "../../db/sqlserver.pool";
+import { executeStoredProcedure } from "../../db/sqlserver-sp";
 
 export class SqlSessionRepositoryError extends RepositoryError {
   override readonly cause: unknown;
@@ -246,25 +247,27 @@ export class SqlServerSessionRepository implements SessionRepository {
 
       const pool = await this.getPool();
       const req = pool.request();
-      req.input("sessionId", sql.BigInt, Number(input.sessionId));
-      req.input("expectedHash", sql.VarBinary(64), Buffer.from(input.expectedCurrentHash, "hex"));
-      req.input("newHash", sql.VarBinary(64), Buffer.from(input.newRefreshTokenHash, "hex"));
+      const currentHashBuf = Buffer.from(input.expectedCurrentHash, "hex");
+      const newHashBuf = Buffer.from(input.newRefreshTokenHash, "hex");
+      const sessionMinutes = input.expiresAt
+        ? Math.max(1, Math.round((new Date(input.expiresAt).getTime() - Date.now()) / 60000))
+        : 60;
 
-      const query = `
-        UPDATE dbo.NXA_UserSessions
-           SET RefreshTokenHash = @newHash
-        OUTPUT inserted.UserSessionId, inserted.UserId, inserted.RefreshTokenHash,
-               inserted.ExpiresAt, inserted.RevokedAt, inserted.IpAddress,
-               inserted.UserAgent, inserted.DeviceInfo, inserted.CreatedAt
-         WHERE UserSessionId = @sessionId AND RefreshTokenHash = @expectedHash;
-      `;
+      req.input("CurrentRefreshTokenHash", sql.VarBinary(64), currentHashBuf);
+      req.input("NewRefreshTokenHash", sql.VarBinary(64), newHashBuf);
+      req.input("SessionMinutes", sql.Int, sessionMinutes);
 
-      const result = await req.query<RawSessionRow>(query);
-      if (result.recordset.length === 0 || !result.recordset[0]) {
+      await executeStoredProcedure(req, "dbo.USP_NXA_Refresh_Session", {
+        entity: "session",
+        id: input.sessionId,
+      });
+
+      const updated = await this.findBySessionId(input.sessionId);
+      if (!updated) {
         throw new OptimisticLockError("session", input.sessionId);
       }
 
-      return mapRowToSession(result.recordset[0]);
+      return updated;
     } catch (err) {
       if (
         err instanceof RecordNotFoundError ||

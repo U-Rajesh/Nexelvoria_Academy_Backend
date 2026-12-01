@@ -7,8 +7,11 @@ import {
   RecordNotFoundError,
 } from "../../repositories/repository.errors";
 import { getSqlServerPool } from "../../db/sqlserver.pool";
+import { executeStoredProcedure } from "../../db/sqlserver-sp";
 import { deriveAccountState } from "./account-state";
-import type { StudentRepository } from "./student.repository";
+import { writeAuditLog } from "../admin/sqlserver-admin.repository";
+import { AdminRuleViolationError } from "../admin/admin.repository";
+import type { StudentAudit, StudentRepository } from "./student.repository";
 import {
   DEFAULT_STUDENT_SORT,
   type AdminApprovalStatus,
@@ -55,81 +58,94 @@ interface StudentRow {
   ApprovedByUserId: number | bigint | string | null;
   ApprovedAt: Date | string | null;
   RejectionReason: string | null;
+  InstituteId?: number | bigint | string | null;
   EnrolledCourseIds?: string | null;
 }
 
-const mapRowToStudent = (row: StudentRow): Student => {
-  const userId = String(row.UserId);
-  const isEmailVerified = Boolean(row.EmailVerified);
-  const isMobileVerified = Boolean(row.MobileVerified);
-  const rawApproval = (row.ApprovalStatus ?? "pending").toLowerCase();
+const mapRowToStudent = (row: any): Student => {
+  const userId = String(row.UserId ?? row.userId ?? row.id ?? "");
+  const isEmailVerified = Boolean(row.EmailVerified ?? row.emailVerified ?? row.isEmailVerified);
+  const isMobileVerified = Boolean(row.MobileVerified ?? row.mobileVerified ?? row.isMobileVerified);
+  const rawApproval = String(row.ApprovalStatus ?? row.approvalStatus ?? "pending").toLowerCase();
   const adminApprovalStatus: AdminApprovalStatus =
     rawApproval === "approved" || rawApproval === "rejected" ? rawApproval : "pending";
 
-  const rawGender = (row.Gender ?? "other").toLowerCase();
+  const rawGender = String(row.Gender ?? row.gender ?? "other").toLowerCase();
   const gender: Gender =
     rawGender === "male" || rawGender === "female" ? rawGender : "other";
 
-  const degree = row.Degree?.trim() ?? "";
-  const branch = row.Branch?.trim() ?? "";
+  const degree = (row.Degree ?? row.degree ?? "").trim();
+  const branch = (row.Branch ?? row.branch ?? "").trim();
   const degreeBranch = degree && branch ? `${degree} - ${branch}` : degree || branch || "Not Specified";
 
   const addressParts = [
-    row.AddressLine1,
-    row.AddressLine2,
-    row.City,
-    row.State,
-    row.PostalCode,
-    row.Country,
+    row.AddressLine1 ?? row.addressLine1,
+    row.AddressLine2 ?? row.addressLine2,
+    row.City ?? row.city,
+    row.State ?? row.state,
+    row.PostalCode ?? row.postalCode,
+    row.Country ?? row.country,
   ].filter((p): p is string => Boolean(p?.trim()));
   const fullAddress = addressParts.length > 0 ? addressParts.join(", ") : "Not Specified";
 
-  const guardianParts = [row.GuardianName, row.GuardianCountryCode, row.GuardianMobile].filter(
-    (p): p is string => Boolean(p?.trim()),
-  );
+  const guardianParts = [
+    row.GuardianName ?? row.guardianName,
+    row.GuardianCountryCode ?? row.guardianCountryCode,
+    row.GuardianMobile ?? row.guardianMobile,
+  ].filter((p): p is string => Boolean(p?.trim()));
   const guardianContact = guardianParts.length > 0 ? guardianParts.join(" ") : undefined;
 
-  const enrolledCourseIds = row.EnrolledCourseIds
-    ? row.EnrolledCourseIds.split(",").map((id) => id.trim()).filter(Boolean)
-    : [];
+  const rawEnrolled = row.EnrolledCourseIds ?? row.enrolledCourseIds;
+  const enrolledCourseIds = Array.isArray(rawEnrolled)
+    ? rawEnrolled.map(String)
+    : rawEnrolled
+      ? String(rawEnrolled).split(",").map((id: string) => id.trim()).filter(Boolean)
+      : [];
 
-  const rawStatus = (row.AccountStatus ?? "pending").toLowerCase();
+  const rawStatus = String(row.AccountStatus ?? row.accountStatus ?? row.status ?? "pending").toLowerCase();
   const status =
     rawStatus === "active" || rawStatus === "suspended" || rawStatus === "deactivated"
       ? rawStatus
       : "pending";
 
+  const rawCreatedAt = row.UserCreatedAt ?? row.userCreatedAt ?? row.CreatedAt ?? row.createdAt ?? new Date();
+  const rawDob = row.DateOfBirth ?? row.dateOfBirth;
+  const rawApprovedAt = row.ApprovedAt ?? row.approvedAt;
+  const resume = row.ResumeObjectKey ?? row.resumeObjectKey ?? row.resumeUrl;
+  const instituteId = row.InstituteId ?? row.instituteId;
+
   const student: Student = {
     id: userId,
-    name: row.FullName ?? "",
-    email: row.Email ?? "",
-    mobile: row.MobileNumber ?? "",
+    name: row.FullName ?? row.fullName ?? row.name ?? "",
+    email: row.Email ?? row.email ?? "",
+    mobile: row.MobileNumber ?? row.mobileNumber ?? row.mobile ?? "",
     role: "student",
     status,
-    createdAt: row.UserCreatedAt instanceof Date ? row.UserCreatedAt.toISOString() : String(row.UserCreatedAt),
-    collegeName: row.CollegeName ?? "Not Specified",
+    createdAt: rawCreatedAt instanceof Date ? rawCreatedAt.toISOString() : String(rawCreatedAt),
+    collegeName: row.CollegeName ?? row.collegeName ?? "Not Specified",
     degreeBranch,
-    passingYear: row.PassingYear ? String(row.PassingYear) : "2024",
-    courseInterestedIn: row.InterestedCourseId ? String(row.InterestedCourseId) : "General",
-    dateOfBirth: row.DateOfBirth instanceof Date ? row.DateOfBirth.toISOString().split("T")[0]! : String(row.DateOfBirth ?? "2000-01-01"),
+    passingYear: String(row.PassingYear ?? row.passingYear ?? "2024"),
+    courseInterestedIn: String(row.InterestedCourseId ?? row.interestedCourseId ?? "General"),
+    dateOfBirth: rawDob instanceof Date ? rawDob.toISOString().split("T")[0]! : String(rawDob ?? "2000-01-01"),
     gender,
     fullAddress,
     ...(guardianContact === undefined ? {} : { guardianContact }),
-    ...(row.ResumeObjectKey ? { resumeUrl: row.ResumeObjectKey } : {}),
-    ...(row.LinkedInUrl ? { linkedInUrl: row.LinkedInUrl } : {}),
-    ...(row.GitHubUrl ? { githubUrl: row.GitHubUrl } : {}),
+    ...(resume ? { resumeUrl: resume } : {}),
+    ...(row.LinkedInUrl || row.linkedInUrl ? { linkedInUrl: row.LinkedInUrl ?? row.linkedInUrl } : {}),
+    ...(row.GitHubUrl || row.githubUrl ? { githubUrl: row.GitHubUrl ?? row.githubUrl } : {}),
     isEmailVerified,
     isMobileVerified,
     adminApprovalStatus,
-    ...(row.RejectionReason ? { adminApprovalRemarks: row.RejectionReason } : {}),
-    ...(row.ApprovedAt
+    ...(row.RejectionReason || row.rejectionReason ? { adminApprovalRemarks: row.RejectionReason ?? row.rejectionReason } : {}),
+    ...(rawApprovedAt
       ? {
-          approvedAt:
-            row.ApprovedAt instanceof Date
-              ? row.ApprovedAt.toISOString()
-              : String(row.ApprovedAt),
-        }
+        approvedAt:
+          rawApprovedAt instanceof Date
+            ? rawApprovedAt.toISOString()
+            : String(rawApprovedAt),
+      }
       : {}),
+    ...(instituteId !== undefined && instituteId !== null ? { instituteId: String(instituteId) } : {}),
     enrolledCourseIds,
   };
 
@@ -173,21 +189,34 @@ const BASE_STUDENT_QUERY = `
     p.ApprovedByUserId,
     p.ApprovedAt,
     p.RejectionReason,
+    p.InstituteId,
     (
+      -- Approved decision: derived from ACTIVE and COMPLETED enrollments only.
+      -- Display data; it must never be used for authorization.
       SELECT STRING_AGG(CAST(e.CourseId AS VARCHAR(50)), ',')
       FROM dbo.NXA_Enrollments e
       WHERE e.StudentUserId = u.UserId
+        AND UPPER(e.EnrollmentStatus) IN ('ACTIVE', 'COMPLETED')
     ) AS EnrolledCourseIds
   FROM dbo.NXA_Users u
   INNER JOIN dbo.NXA_StudentProfiles p ON p.UserId = u.UserId
 `;
+
+/**
+ * Writes a student-management audit row on the change's own transaction (SEC
+ * audit logs), so the change and its audit commit or roll back together.
+ */
+const writeStudentAudit = async (tx: sql.Transaction, audit: StudentAudit | undefined, studentId: string): Promise<void> => {
+  if (!audit) return;
+  await writeAuditLog(tx.request(), { ...audit, moduleCode: "STUDENT_MGMT", entityName: "Student", entityId: studentId });
+};
 
 export class SqlServerStudentRepository implements StudentRepository {
   constructor(
     private readonly poolOrFactory:
       | sql.ConnectionPool
       | (() => Promise<sql.ConnectionPool>) = getSqlServerPool,
-  ) {}
+  ) { }
 
   private async getPool(): Promise<sql.ConnectionPool> {
     return typeof this.poolOrFactory === "function"
@@ -260,11 +289,64 @@ export class SqlServerStudentRepository implements StudentRepository {
     return (result.recordset[0]?.cnt ?? 0) > 0;
   }
 
+  async getPendingStudents(
+    adminUserId: EntityId,
+    pagination: PaginationQuery,
+    search?: string,
+  ): Promise<PaginatedResult<Student>> {
+    if (!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+      throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to view pending students", 401);
+    }
+    const pool = await this.getPool();
+    const req = pool.request();
+    req.input("AdminUserId", sql.BigInt, Number(adminUserId));
+    req.input("PageNumber", sql.Int, pagination.page);
+    req.input("PageSize", sql.Int, pagination.pageSize);
+    req.input("Search", sql.NVarChar(300), search ? search.trim() : null);
+
+    const envelope = await executeStoredProcedure<{
+      totalRecords?: number;
+      pageNumber?: number;
+      pageSize?: number;
+      totalPages?: number;
+      students?: any[];
+    }>(req, "dbo.USP_NXA_Get_Pending_Students");
+
+    const data = envelope.data || {};
+    const studentsRaw = data.students || (Array.isArray(envelope.data) ? envelope.data : []);
+    const items = studentsRaw.map(mapRowToStudent);
+    const total = data.totalRecords ?? items.length;
+    const page = data.pageNumber ?? pagination.page;
+    const size = data.pageSize ?? pagination.pageSize;
+    const totalPages = data.totalPages ?? Math.ceil(total / (size || 1));
+
+    return {
+      items,
+      total,
+      page,
+      pageSize: size,
+      totalPages,
+    };
+  }
+
   async findMany(
     filter: StudentFilter,
     pagination: PaginationQuery,
     sort?: StudentSort,
   ): Promise<PaginatedResult<Student>> {
+    if (
+      filter.approvalStatus?.toLowerCase() === "pending" &&
+      !filter.courseId &&
+      !filter.batchId &&
+      !filter.passingYear &&
+      !filter.status
+    ) {
+      const adminUserId = (filter as any).adminUserId ?? (filter as any).actorUserId;
+      if (adminUserId && /^[0-9]+$/.test(String(adminUserId))) {
+        return this.getPendingStudents(adminUserId, pagination, filter.search);
+      }
+    }
+
     const pool = await this.getPool();
     const req = pool.request();
 
@@ -277,7 +359,9 @@ export class SqlServerStudentRepository implements StudentRepository {
 
     if (filter.approvalStatus) {
       req.input("approvalStatus", sql.VarChar(20), filter.approvalStatus);
-      conditions.push("p.ApprovalStatus = @approvalStatus");
+      // Stored values are upper case (e.g. 'PENDING'); the API filter is lower
+      // case. Compare case-insensitively rather than relying on DB collation.
+      conditions.push("UPPER(p.ApprovalStatus) = UPPER(@approvalStatus)");
     }
 
     if (filter.passingYear) {
@@ -313,6 +397,11 @@ export class SqlServerStudentRepository implements StudentRepository {
       conditions.push(`
         (u.FullName LIKE @search OR u.Email LIKE @search OR u.MobileNumber LIKE @search OR p.CollegeName LIKE @search)
       `);
+    }
+
+    if (filter.instituteId) {
+      req.input("instituteId", sql.BigInt, filter.instituteId);
+      conditions.push("p.InstituteId = @instituteId");
     }
 
     const whereClause = conditions.join(" AND ");
@@ -609,21 +698,47 @@ export class SqlServerStudentRepository implements StudentRepository {
     }
   }
 
-  async setStatus(id: EntityId, status: AdminSettableStudentStatus): Promise<Student> {
+  async setStatus(id: EntityId, status: AdminSettableStudentStatus, audit?: StudentAudit): Promise<Student> {
     const pool = await this.getPool();
-    const req = pool.request();
-    req.input("id", sql.BigInt, id);
-    req.input("status", sql.VarChar(20), status);
+    const tx = pool.transaction();
+    await tx.begin();
+    try {
+      const adminUserId = audit?.actorUserId;
+      if (!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+        throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to update student status", 401);
+      }
 
-    const result = await req.query(`
-      UPDATE dbo.NXA_Users
-      SET AccountStatus = @status,
-          UpdatedAt = SYSUTCDATETIME()
-      WHERE UserId = @id AND DeletedAt IS NULL
-    `);
+      const checkReq = tx.request();
+      checkReq.input("id", sql.BigInt, id);
+      const existingRes = await checkReq.query<{ AccountStatus?: string }>(`
+        SELECT UserId, AccountStatus FROM dbo.NXA_Users WHERE UserId = @id AND DeletedAt IS NULL
+      `);
+      const existingRow = existingRes.recordset[0];
+      if (!existingRow) {
+        throw new RecordNotFoundError("student", id);
+      }
 
-    if (result.rowsAffected[0] === 0) {
-      throw new RecordNotFoundError("student", id);
+      if ((existingRow.AccountStatus ?? "").toLowerCase() !== status.toLowerCase()) {
+        const req = tx.request();
+        req.input("AdminUserId", sql.BigInt, Number(adminUserId));
+        req.input("StudentUserId", sql.BigInt, Number(id));
+        req.input("NewStatus", sql.VarChar(20), status);
+
+        await executeStoredProcedure(req, "dbo.USP_NXA_Update_Student_Status", {
+          entity: "student",
+          id: String(id),
+        });
+
+        await writeStudentAudit(tx, audit, String(id));
+      }
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore
+      }
+      throw err;
     }
 
     const updated = await this.findById(id);
@@ -633,65 +748,75 @@ export class SqlServerStudentRepository implements StudentRepository {
     return updated;
   }
 
-  async recordApprovalDecision(id: EntityId, decision: ApprovalDecision): Promise<Student> {
-    const pool = await this.getPool();
-    const req = pool.request();
-    req.input("id", sql.BigInt, id);
-    req.input("status", sql.VarChar(20), decision.status);
-    req.input("decidedBy", sql.BigInt, decision.decidedByUserId);
-    req.input("remarks", sql.NVarChar(500), decision.remarks ?? null);
-
-    const result = await req.query(`
-      UPDATE dbo.NXA_StudentProfiles
-      SET ApprovalStatus = @status,
-          ApprovedByUserId = @decidedBy,
-          ApprovedAt = SYSUTCDATETIME(),
-          RejectionReason = @remarks,
-          UpdatedAt = SYSUTCDATETIME()
-      WHERE UserId = @id
-    `);
-
-    if (result.rowsAffected[0] === 0) {
-      throw new RecordNotFoundError("student", id);
+  async recordApprovalDecision(id: EntityId, decision: ApprovalDecision, audit ?: StudentAudit): Promise < Student > {
+      const pool = await this.getPool();
+      const tx = pool.transaction();
+      await tx.begin();
+      try {
+        const adminUserId = decision.decidedByUserId ?? audit?.actorUserId;
+        if(!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+      throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to decide student approval", 401);
     }
+    const req = tx.request();
+    const action = decision.status.toUpperCase() === "REJECT" ? "REJECT" : "APPROVE";
+    req.input("AdminUserId", sql.BigInt, Number(adminUserId));
+    req.input("StudentUserId", sql.BigInt, Number(id));
+    req.input("Action", sql.VarChar(10), action);
+    req.input("RejectionReason", sql.NVarChar(1000), decision.remarks ?? null);
 
-    const updated = await this.findById(id);
-    if (!updated) {
-      throw new RecordNotFoundError("student", id);
+    await executeStoredProcedure(req, "dbo.USP_NXA_Admin_Approve_Student", {
+      entity: "student",
+      id: String(id),
+    });
+
+    await writeStudentAudit(tx, audit, String(id));
+    await tx.commit();
+  } catch(err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // ignore
     }
+    throw err;
+  }
+
+  const updated = await this.findById(id);
+  if(!updated) {
+    throw new RecordNotFoundError("student", id);
+  }
     return updated;
   }
 
-  async markVerified(id: EntityId, channel: "email" | "mobile"): Promise<Student> {
-    const pool = await this.getPool();
-    const req = pool.request();
-    req.input("id", sql.BigInt, id);
+  async markVerified(id: EntityId, channel: "email" | "mobile"): Promise < Student > {
+  const pool = await this.getPool();
+  const req = pool.request();
+  req.input("id", sql.BigInt, id);
 
-    const col = channel === "email" ? "EmailVerified" : "MobileVerified";
-    const result = await req.query(`
+  const col = channel === "email" ? "EmailVerified" : "MobileVerified";
+  const result = await req.query(`
       UPDATE dbo.NXA_Users
       SET ${col} = 1,
           UpdatedAt = SYSUTCDATETIME()
       WHERE UserId = @id AND DeletedAt IS NULL
     `);
 
-    if (result.rowsAffected[0] === 0) {
-      throw new RecordNotFoundError("student", id);
-    }
+  if(result.rowsAffected[0] === 0) {
+  throw new RecordNotFoundError("student", id);
+}
 
-    const updated = await this.findById(id);
-    if (!updated) {
-      throw new RecordNotFoundError("student", id);
-    }
-    return updated;
+const updated = await this.findById(id);
+if (!updated) {
+  throw new RecordNotFoundError("student", id);
+}
+return updated;
   }
 
-  async clearLockout(id: EntityId): Promise<Student> {
-    const pool = await this.getPool();
-    const req = pool.request();
-    req.input("id", sql.BigInt, id);
+  async clearLockout(id: EntityId): Promise < Student > {
+  const pool = await this.getPool();
+  const req = pool.request();
+  req.input("id", sql.BigInt, id);
 
-    const result = await req.query(`
+  const result = await req.query(`
       UPDATE dbo.NXA_Users
       SET FailedLoginAttempts = 0,
           IsLocked = 0,
@@ -700,14 +825,14 @@ export class SqlServerStudentRepository implements StudentRepository {
       WHERE UserId = @id AND DeletedAt IS NULL
     `);
 
-    if (result.rowsAffected[0] === 0) {
-      throw new RecordNotFoundError("student", id);
-    }
+  if(result.rowsAffected[0] === 0) {
+  throw new RecordNotFoundError("student", id);
+}
 
-    const updated = await this.findById(id);
-    if (!updated) {
-      throw new RecordNotFoundError("student", id);
-    }
-    return updated;
+const updated = await this.findById(id);
+if (!updated) {
+  throw new RecordNotFoundError("student", id);
+}
+return updated;
   }
 }

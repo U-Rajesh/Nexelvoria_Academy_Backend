@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from "express";
 
-import { requireAdmin } from "../../middleware/authorize.middleware";
+import { requireAdmin, requirePermission } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { validate } from "../../middleware/validate.middleware";
 import { createCourseController } from "./course.controller";
 import { createCourseService, type CourseServiceDeps } from "./course.service";
@@ -10,6 +11,7 @@ import {
   courseStatusBodySchema,
   createCourseBodySchema,
   curriculumBodySchema,
+  prerequisitesBodySchema,
   manageCourseListQuerySchema,
   publicCourseListQuerySchema,
   updateCourseBodySchema,
@@ -64,6 +66,7 @@ export interface CourseRoutesOptions extends CourseServiceDeps {
 }
 
 export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
+  // Management actions are audited by the repository, in the change's transaction.
   const controller = createCourseController(createCourseService(options));
   const router = Router();
 
@@ -82,6 +85,7 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.get(
     "/manage",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_VIEW),
     validate({ query: manageCourseListQuerySchema }),
     controller.listManaged,
   );
@@ -89,8 +93,17 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.get(
     "/manage/:courseId",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_VIEW),
     validate({ params: courseIdParamsSchema }),
     controller.getManagedById,
+  );
+
+  router.get(
+    "/manage/:courseId/prerequisites",
+    ...guards,
+    requirePermission(PERMISSIONS.COURSE_VIEW),
+    validate({ params: courseIdParamsSchema }),
+    controller.getPrerequisites,
   );
 
   // --- public ----------------------------------------------------------------
@@ -99,11 +112,12 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.get("/:slug", validate({ params: courseSlugParamsSchema }), controller.getPublicBySlug);
 
   // --- management writes -----------------------------------------------------
-  router.post("/", ...guards, validate({ body: createCourseBodySchema }), controller.create);
+  router.post("/", ...guards, requirePermission(PERMISSIONS.COURSE_CREATE), validate({ body: createCourseBodySchema }), controller.create);
 
   router.patch(
     "/:courseId",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_UPDATE),
     validate({ params: courseIdParamsSchema, body: updateCourseBodySchema }),
     controller.update,
   );
@@ -111,6 +125,7 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.put(
     "/:courseId",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_UPDATE),
     validate({ params: courseIdParamsSchema, body: updateCourseBodySchema }),
     controller.update,
   );
@@ -118,13 +133,23 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.put(
     "/:courseId/curriculum",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_UPDATE),
     validate({ params: courseIdParamsSchema, body: curriculumBodySchema }),
     controller.replaceCurriculum,
+  );
+
+  router.put(
+    "/:courseId/prerequisites",
+    ...guards,
+    requirePermission(PERMISSIONS.COURSE_UPDATE),
+    validate({ params: courseIdParamsSchema, body: prerequisitesBodySchema }),
+    controller.replacePrerequisites,
   );
 
   router.patch(
     "/:courseId/status",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_STATUS_UPDATE),
     validate({ params: courseIdParamsSchema, body: courseStatusBodySchema }),
     controller.setStatus,
   );
@@ -133,6 +158,7 @@ export const createCourseRoutes = (options: CourseRoutesOptions): Router => {
   router.patch(
     "/:courseId/publish",
     ...guards,
+    requirePermission(PERMISSIONS.COURSE_STATUS_UPDATE),
     validate({ params: courseIdParamsSchema }),
     controller.togglePublish,
   );

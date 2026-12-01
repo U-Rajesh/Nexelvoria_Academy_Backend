@@ -20,7 +20,8 @@ export interface User {
   mobile: string;
   role: UserRole;
   status: UserStatus;
-  avatarUrl?: string;
+  avatarUrl?: string | undefined;
+  instituteId?: string | undefined;
   createdAt: IsoDateTime;
 }
 
@@ -41,4 +42,4 @@ export interface UserFilter {
 export type CreateUserInput = Omit<User, "id" | "createdAt">;
 
 /** Mutable user fields. Role and status have their own explicit operations. */
-export type UpdateUserInput = Partial<Pick<User, "name" | "mobile" | "avatarUrl">>;
+export type UpdateUserInput = Partial<Pick<User, "name" | "email" | "mobile" | "avatarUrl">>;

@@ -3,8 +3,9 @@ import type { EntityId } from "../../contracts/identifier.contract";
 import { resolveSortField } from "../../middleware/validate.middleware";
 import { RecordNotFoundError } from "../../repositories/repository.errors";
 import { ApiError } from "../../utils/api-error";
+import { HttpStatus } from "../../utils/http-status";
 import { deriveAccountState } from "./account-state";
-import type { StudentRepository } from "./student.repository";
+import type { StudentAudit, StudentRepository } from "./student.repository";
 import {
   DEFAULT_STUDENT_SORT,
   STUDENT_SORT_FIELDS,
@@ -60,6 +61,7 @@ export const toStudentResponse = (student: Student): Student => ({
   status: student.status,
   createdAt: student.createdAt,
   ...(student.avatarUrl === undefined ? {} : { avatarUrl: student.avatarUrl }),
+  ...(student.instituteId === undefined ? {} : { instituteId: student.instituteId }),
 
   // --- admissions data ---
   collegeName: student.collegeName,
@@ -160,11 +162,17 @@ const recordDecision = async (
   status: Extract<AdminApprovalStatus, "approved" | "rejected">,
   decidedByUserId: EntityId,
   remarks?: string,
+  audit?: StudentAudit,
+  actorInstituteId?: string,
 ): Promise<Student> => {
   const existing = await deps.students.findById(id);
 
   if (existing === null) {
     throw ApiError.notFound("Student not found");
+  }
+
+  if (actorInstituteId && existing.instituteId && String(existing.instituteId) !== String(actorInstituteId)) {
+    throw ApiError.forbidden("Cross-institute operations are forbidden for institute-scoped administrators.", "CROSS_INSTITUTE_FORBIDDEN");
   }
 
   if (existing.adminApprovalStatus !== DECIDABLE_FROM) {
@@ -175,6 +183,18 @@ const recordDecision = async (
     );
   }
 
+  // BR-001 before BR-002: a student can be APPROVED only after the email OTP
+  // is verified. Mobile OTP is deferred at launch (BR-001 clarification
+  // CL-001, docs/open-questions.md Q3; BR-014 unchanged), so mobile
+  // verification is not required. Rejection is not gated.
+  if (status === "approved" && !existing.isEmailVerified) {
+    throw new ApiError(
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      "The student's email address is not verified yet. Approval requires email verification.",
+      "EMAIL_NOT_VERIFIED",
+    );
+  }
+
   try {
     return toStudentResponse(
       await deps.students.recordApprovalDecision(id, {
@@ -182,7 +202,7 @@ const recordDecision = async (
         decidedByUserId,
         decidedAt: new Date().toISOString(),
         ...(remarks === undefined || remarks === "" ? {} : { remarks }),
-      }),
+      }, audit),
     );
   } catch (err) {
     // Lost the race described above, or the row vanished between the two
@@ -215,6 +235,7 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
       ...(query.batchId === undefined ? {} : { batchId: query.batchId }),
       ...(query.passingYear === undefined ? {} : { passingYear: query.passingYear }),
       ...(query.search === undefined ? {} : { search: query.search }),
+      ...((query as any).instituteId === undefined ? {} : { instituteId: (query as any).instituteId }),
     };
 
     const result = await deps.students.findMany(
@@ -256,9 +277,41 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
    * service, api-contracts section 15). Whether a suspended/deactivated
    * student can log in is enforced by AUTHENTICATION (Developer 1), not here.
    */
-  async setStudentStatus(id: EntityId, status: AdminSettableStudentStatus): Promise<Student> {
+  async setStudentStatus(id: EntityId, status: AdminSettableStudentStatus, audit?: StudentAudit, actorInstituteId?: string): Promise<Student> {
+    if (typeof deps.students.findById === "function") {
+      const existing = await deps.students.findById(id);
+      if (existing === null) {
+        throw ApiError.notFound("Student not found");
+      }
+      if (actorInstituteId && existing.instituteId && String(existing.instituteId) !== String(actorInstituteId)) {
+        throw ApiError.forbidden("Cross-institute operations are forbidden for institute-scoped administrators.", "CROSS_INSTITUTE_FORBIDDEN");
+      }
+
+      // Approved rule (Milestone 4 review, as clarified by CL-001): only an
+      // approved student with a verified email can be activated, so activation
+      // never bypasses BR-001 / BR-002 - including for an account an admin has
+      // just created. Mobile OTP is deferred at launch. Suspension and
+      // deactivation stay available for every student.
+      if (status === "active") {
+        if (existing.adminApprovalStatus !== "approved") {
+          throw new ApiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "Only an approved student can be activated.",
+            "STUDENT_NOT_APPROVED",
+          );
+        }
+        if (!existing.isEmailVerified) {
+          throw new ApiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "A student must have a verified email address before activation.",
+            "STUDENT_NOT_VERIFIED",
+          );
+        }
+      }
+    }
+
     try {
-      return toStudentResponse(await deps.students.setStatus(id, status));
+      return toStudentResponse(await deps.students.setStatus(id, status, audit));
     } catch (err) {
       if (err instanceof RecordNotFoundError) {
         throw ApiError.notFound("Student not found");
@@ -285,17 +338,18 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
    * here would skip a step nobody has approved. It also writes no
    * `accountState` - that value is derived (see account-state.ts).
    *
-   * Approval is NOT blocked on email verification. No confirmed rule
-   * requires it, so none is invented; an approved-but-unverified student
-   * still derives `pending_verification`, so the missing step stays visible
-   * rather than being papered over.
+   * Approval IS blocked until the email is verified (BR-001 as clarified by
+   * CL-001): 422 EMAIL_NOT_VERIFIED. Mobile OTP is deferred at launch, so the
+   * mobile number stays recorded as unverified. Rejection is not gated.
    */
   async approveStudent(
     id: EntityId,
     decidedByUserId: EntityId,
     remarks?: string,
+    audit?: StudentAudit,
+    actorInstituteId?: string,
   ): Promise<Student> {
-    return recordDecision(deps, id, "approved", decidedByUserId, remarks);
+    return recordDecision(deps, id, "approved", decidedByUserId, remarks, audit, actorInstituteId);
   },
 
   /**
@@ -308,8 +362,10 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
     id: EntityId,
     decidedByUserId: EntityId,
     remarks: string,
+    audit?: StudentAudit,
+    actorInstituteId?: string,
   ): Promise<Student> {
-    return recordDecision(deps, id, "rejected", decidedByUserId, remarks);
+    return recordDecision(deps, id, "rejected", decidedByUserId, remarks, audit, actorInstituteId);
   },
 
   /** `PUT /students/me` - student updates their own profile */
