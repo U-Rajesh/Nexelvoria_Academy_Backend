@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
-import { requireRoles } from "../../middleware/authorize.middleware";
+import { requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { validate } from "../../middleware/validate.middleware";
 import { ADMIN_ROLES } from "../../contracts/user.contract";
 import { ApiError } from "../../utils/api-error";
@@ -85,6 +86,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/catalog",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_VIEW),
     handle(async (req, res) => {
       const role = roleOf(req);
       sendSuccess(res, { data: REPORT_CODES.map((c) => REPORTS[c]).filter((d) => d.roles.includes(role)) });
@@ -94,6 +96,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/analytics",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_VIEW),
     validate({ query: rangeQuerySchema }),
     handle(async (req, res) => {
       const range = rangeOf(req.validatedQuery as { from?: string; to?: string });
@@ -108,6 +111,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/financial-summary",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_VIEW),
     validate({ query: rangeQuerySchema }),
     handle(async (req, res) => {
       allowed(req, "financial-summary");
@@ -121,6 +125,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/:code/statuses",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_VIEW),
     validate({ params: reportCodeParamsSchema }),
     handle(async (req, res) => {
       const code = req.params.code as ReportCode;
@@ -133,6 +138,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/:code/export",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_EXPORT),
     validate({ params: reportCodeParamsSchema, query: exportQuerySchema }),
     handle(async (req, res) => {
       const code = req.params.code as ReportCode;
@@ -189,6 +195,7 @@ export const createReportsRoutes = (options: ReportsRoutesOptions): Router => {
   router.get(
     "/:code",
     ...guard,
+    requirePermission(PERMISSIONS.REPORT_VIEW),
     validate({ params: reportCodeParamsSchema, query: reportQuerySchema }),
     handle(async (req, res) => {
       const code = req.params.code as ReportCode;

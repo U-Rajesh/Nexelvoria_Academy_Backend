@@ -6,7 +6,8 @@ import type { CourseRepository } from "../courses/course.repository";
 import type { EnrollmentRepository } from "../enrollments/enrollment.repository";
 import type { UserRepository } from "../users/user.repository";
 import type { PaymentGateway } from "./payment.gateway";
-import { requireAuth, requireRoles } from "../../middleware/authorize.middleware";
+import { requireAuth, requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { ADMIN_ROLES } from "../../contracts/user.contract";
 
 export interface PaymentRoutesOptions {
@@ -53,10 +54,10 @@ export function createPaymentRoutes(options: PaymentRoutesOptions): Router {
 
   // Admin endpoints
   router.post("/admin/manual", ...adminGuards, controller.recordManualPayment);
-  router.get("/admin/manual", ...adminGuards, controller.getManualPayments);
-  router.get("/admin/all", ...adminGuards, controller.getAllTransactions);
+  router.get("/admin/manual", ...adminGuards, requirePermission(PERMISSIONS.PAYMENT_VIEW), controller.getManualPayments);
+  router.get("/admin/all", ...adminGuards, requirePermission(PERMISSIONS.PAYMENT_VIEW), controller.getAllTransactions);
   router.post("/admin/discounts", ...adminGuards, controller.createDiscount);
-  router.get("/admin/discounts", ...adminGuards, controller.getAllDiscounts);
+  router.get("/admin/discounts", ...adminGuards, requirePermission(PERMISSIONS.DISCOUNT_VIEW), controller.getAllDiscounts);
 
   return router;
 }

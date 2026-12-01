@@ -27,6 +27,8 @@ export type StudentBlockReason =
   | "deactivated"
   /** BR-001 (CL-001): the email OTP has not been verified. */
   | "email_unverified"
+  /** Registration awaiting Admin approval (BR-002). */
+  | "pending_approval"
   /** Admin rejected the registration. */
   | "rejected"
   /** No student profile for this account, or an unknown state. Fail closed. */
@@ -53,7 +55,7 @@ export const decideStudentAccess = (facts: StudentAccessFacts): StudentAccessDec
     case "approved":
       return { allowed: true, tier: "approved" };
     case "pending":
-      return { allowed: true, tier: "limited" };
+      return { allowed: false, reason: "pending_approval" };
     case "rejected":
       return { allowed: false, reason: "rejected" };
     default:

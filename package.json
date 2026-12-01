@@ -17,6 +17,7 @@
     "test": "tsx --env-file=.env.test --import ./tests/helpers/test-jwt-env.mjs --test \"tests/*.test.ts\"",
     "test:watch": "tsx --env-file=.env.test --import ./tests/helpers/test-jwt-env.mjs --test --watch \"tests/*.test.ts\"",
     "db:check": "tsx scripts/db-check.ts",
+    "setup:super-admin": "tsx scripts/create-super-admin.ts",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "verify": "npm run typecheck && npm run build && npm test"
   },

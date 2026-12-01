@@ -30,8 +30,8 @@ describe("decideStudentAccess", () => {
     student: { adminApprovalStatus: approval, isEmailVerified: email },
   });
 
-  it("limited while approval is pending, approved after approval - with or without activation", () => {
-    assert.deepEqual(decideStudentAccess(facts("pending", "pending")), { allowed: true, tier: "limited" });
+  it("refuses while approval is pending (BR-002), approved after approval - with or without activation", () => {
+    assert.deepEqual(decideStudentAccess(facts("pending", "pending")), { allowed: false, reason: "pending_approval" });
     assert.deepEqual(decideStudentAccess(facts("pending", "approved")), { allowed: true, tier: "approved" });
     assert.deepEqual(decideStudentAccess(facts("active", "approved")), { allowed: true, tier: "approved" });
   });
@@ -142,37 +142,20 @@ describe("student access through the API (CL-001)", () => {
     await server.close();
   });
 
-  describe("limited access (verified, approval pending)", () => {
-    it("allows the CL-001 allowlist", async () => {
+  describe("pending approval access (BR-002)", () => {
+    it("refuses pending students on protected APIs with STUDENT_APPROVAL_PENDING", async () => {
       const t = await tokenFor(ids["limited"]!, "student");
       for (const [method, path] of [
         ["GET", "/students/me"],
         ["GET", "/enrollments/me"],
         ["GET", "/payments/me"],
         ["GET", "/support/notifications/my"],
-        ["POST", "/support/notifications/read-all"],
         ["GET", "/support/tickets/my"],
       ] as const) {
         const res = await call(method, path, t);
-        assert.equal(res.status, 200, `${method} ${path}`);
+        assert.equal(res.status, 403, `${method} ${path} must be refused`);
+        assert.equal(await errorCode(res), "STUDENT_APPROVAL_PENDING");
       }
-
-      const me = (await (await call("GET", "/students/me", t)).json()) as { data: Record<string, unknown> };
-      assert.equal(me.data["adminApprovalStatus"], "pending", "approval status is visible");
-
-      h.support.categories.push({ id: "7", name: "Technical", isActive: true });
-      const ticket = await call("POST", "/support/tickets", t, {
-        categoryId: "7",
-        subject: "Approval question",
-        description: "When will my registration be reviewed?",
-      });
-      assert.equal(ticket.status, 201);
-      const ticketId = ((await ticket.json()) as { data: { id: string } }).data.id;
-      assert.equal((await call("GET", `/support/tickets/${ticketId}`, t)).status, 200);
-
-      // Another student's ticket stays private.
-      const other = await tokenFor(ids["other"]!, "student");
-      assert.equal((await call("GET", `/support/tickets/${ticketId}`, other)).status, 403);
     });
 
     it("refuses payment, enrollment, profile edits, learning content, placements and certificates", async () => {

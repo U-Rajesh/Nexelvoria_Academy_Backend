@@ -1,0 +1,536 @@
+[
+  {
+    "PermissionId": 1,
+    "PermissionCode": "ADMIN_CREATE",
+    "PermissionName": "Create Admin",
+    "ModuleCode": "ADMIN"
+  },
+  {
+    "PermissionId": 2,
+    "PermissionCode": "ADMIN_STATUS_UPDATE",
+    "PermissionName": "Update Admin Status",
+    "ModuleCode": "ADMIN"
+  },
+  {
+    "PermissionId": 3,
+    "PermissionCode": "ADMIN_UPDATE",
+    "PermissionName": "Update Admin",
+    "ModuleCode": "ADMIN"
+  },
+  {
+    "PermissionId": 4,
+    "PermissionCode": "ADMIN_VIEW",
+    "PermissionName": "View Admin",
+    "ModuleCode": "ADMIN"
+  },
+  {
+    "PermissionId": 5,
+    "PermissionCode": "ASSIGNMENT_CREATE",
+    "PermissionName": "Create Assignment",
+    "ModuleCode": "ASSIGNMENT"
+  },
+  {
+    "PermissionId": 6,
+    "PermissionCode": "ASSIGNMENT_EVALUATE",
+    "PermissionName": "Evaluate Assignment",
+    "ModuleCode": "ASSIGNMENT"
+  },
+  {
+    "PermissionId": 7,
+    "PermissionCode": "ASSIGNMENT_UPDATE",
+    "PermissionName": "Update Assignment",
+    "ModuleCode": "ASSIGNMENT"
+  },
+  {
+    "PermissionId": 8,
+    "PermissionCode": "ASSIGNMENT_VIEW",
+    "PermissionName": "View Assignment",
+    "ModuleCode": "ASSIGNMENT"
+  },
+  {
+    "PermissionId": 9,
+    "PermissionCode": "ATTENDANCE_MARK",
+    "PermissionName": "Mark Attendance",
+    "ModuleCode": "ATTENDANCE"
+  },
+  {
+    "PermissionId": 10,
+    "PermissionCode": "ATTENDANCE_UPDATE",
+    "PermissionName": "Update Attendance",
+    "ModuleCode": "ATTENDANCE"
+  },
+  {
+    "PermissionId": 11,
+    "PermissionCode": "ATTENDANCE_VIEW",
+    "PermissionName": "View Attendance",
+    "ModuleCode": "ATTENDANCE"
+  },
+  {
+    "PermissionId": 12,
+    "PermissionCode": "AUDIT_VIEW",
+    "PermissionName": "View Audit Logs",
+    "ModuleCode": "AUDIT"
+  },
+  {
+    "PermissionId": 13,
+    "PermissionCode": "BACKUP_MANAGE",
+    "PermissionName": "Manage Backups",
+    "ModuleCode": "BACKUP"
+  },
+  {
+    "PermissionId": 14,
+    "PermissionCode": "BACKUP_VIEW",
+    "PermissionName": "View Backup Records",
+    "ModuleCode": "BACKUP"
+  },
+  {
+    "PermissionId": 15,
+    "PermissionCode": "BATCH_CREATE",
+    "PermissionName": "Create Batch",
+    "ModuleCode": "BATCH"
+  },
+  {
+    "PermissionId": 16,
+    "PermissionCode": "BATCH_STATUS_UPDATE",
+    "PermissionName": "Update Batch Status",
+    "ModuleCode": "BATCH"
+  },
+  {
+    "PermissionId": 17,
+    "PermissionCode": "BATCH_UPDATE",
+    "PermissionName": "Update Batch",
+    "ModuleCode": "BATCH"
+  },
+  {
+    "PermissionId": 18,
+    "PermissionCode": "BATCH_VIEW",
+    "PermissionName": "View Batch",
+    "ModuleCode": "BATCH"
+  },
+  {
+    "PermissionId": 19,
+    "PermissionCode": "CERTIFICATE_ISSUE",
+    "PermissionName": "Issue Certificate",
+    "ModuleCode": "CERTIFICATE"
+  },
+  {
+    "PermissionId": 20,
+    "PermissionCode": "CERTIFICATE_REISSUE",
+    "PermissionName": "Reissue Certificate",
+    "ModuleCode": "CERTIFICATE"
+  },
+  {
+    "PermissionId": 21,
+    "PermissionCode": "CERTIFICATE_REVOKE",
+    "PermissionName": "Revoke Certificate",
+    "ModuleCode": "CERTIFICATE"
+  },
+  {
+    "PermissionId": 22,
+    "PermissionCode": "CERTIFICATE_VIEW",
+    "PermissionName": "View Certificate",
+    "ModuleCode": "CERTIFICATE"
+  },
+  {
+    "PermissionId": 23,
+    "PermissionCode": "COURSE_CREATE",
+    "PermissionName": "Create Course",
+    "ModuleCode": "COURSE"
+  },
+  {
+    "PermissionId": 24,
+    "PermissionCode": "COURSE_STATUS_UPDATE",
+    "PermissionName": "Update Course Status",
+    "ModuleCode": "COURSE"
+  },
+  {
+    "PermissionId": 25,
+    "PermissionCode": "COURSE_UPDATE",
+    "PermissionName": "Update Course",
+    "ModuleCode": "COURSE"
+  },
+  {
+    "PermissionId": 26,
+    "PermissionCode": "COURSE_VIEW",
+    "PermissionName": "View Course",
+    "ModuleCode": "COURSE"
+  },
+  {
+    "PermissionId": 27,
+    "PermissionCode": "DISCOUNT_CREATE",
+    "PermissionName": "Create Discount",
+    "ModuleCode": "DISCOUNT"
+  },
+  {
+    "PermissionId": 28,
+    "PermissionCode": "DISCOUNT_UPDATE",
+    "PermissionName": "Update Discount",
+    "ModuleCode": "DISCOUNT"
+  },
+  {
+    "PermissionId": 29,
+    "PermissionCode": "DISCOUNT_VIEW",
+    "PermissionName": "View Discount",
+    "ModuleCode": "DISCOUNT"
+  },
+  {
+    "PermissionId": 30,
+    "PermissionCode": "ENROLLMENT_CREATE",
+    "PermissionName": "Create Enrollment",
+    "ModuleCode": "ENROLLMENT"
+  },
+  {
+    "PermissionId": 31,
+    "PermissionCode": "ENROLLMENT_OVERRIDE",
+    "PermissionName": "Override Enrollment",
+    "ModuleCode": "ENROLLMENT"
+  },
+  {
+    "PermissionId": 32,
+    "PermissionCode": "ENROLLMENT_UPDATE",
+    "PermissionName": "Update Enrollment",
+    "ModuleCode": "ENROLLMENT"
+  },
+  {
+    "PermissionId": 33,
+    "PermissionCode": "ENROLLMENT_VIEW",
+    "PermissionName": "View Enrollment",
+    "ModuleCode": "ENROLLMENT"
+  },
+  {
+    "PermissionId": 34,
+    "PermissionCode": "EXPENSE_CREATE",
+    "PermissionName": "Create Expense",
+    "ModuleCode": "EXPENSE"
+  },
+  {
+    "PermissionId": 35,
+    "PermissionCode": "EXPENSE_UPDATE",
+    "PermissionName": "Update Expense",
+    "ModuleCode": "EXPENSE"
+  },
+  {
+    "PermissionId": 36,
+    "PermissionCode": "EXPENSE_VIEW",
+    "PermissionName": "View Expense",
+    "ModuleCode": "EXPENSE"
+  },
+  {
+    "PermissionId": 37,
+    "PermissionCode": "INSTITUTE_CREATE",
+    "PermissionName": "Create Institute",
+    "ModuleCode": "INSTITUTE"
+  },
+  {
+    "PermissionId": 38,
+    "PermissionCode": "INSTITUTE_UPDATE",
+    "PermissionName": "Update Institute",
+    "ModuleCode": "INSTITUTE"
+  },
+  {
+    "PermissionId": 39,
+    "PermissionCode": "INSTITUTE_VIEW",
+    "PermissionName": "View Institute",
+    "ModuleCode": "INSTITUTE"
+  },
+  {
+    "PermissionId": 40,
+    "PermissionCode": "INTERVIEW_CREATE",
+    "PermissionName": "Create Mock Interview",
+    "ModuleCode": "INTERVIEW"
+  },
+  {
+    "PermissionId": 41,
+    "PermissionCode": "INTERVIEW_EVALUATE",
+    "PermissionName": "Evaluate Mock Interview",
+    "ModuleCode": "INTERVIEW"
+  },
+  {
+    "PermissionId": 42,
+    "PermissionCode": "INTERVIEW_VIEW",
+    "PermissionName": "View Mock Interview",
+    "ModuleCode": "INTERVIEW"
+  },
+  {
+    "PermissionId": 43,
+    "PermissionCode": "LMS_CONTENT_CREATE",
+    "PermissionName": "Create Learning Content",
+    "ModuleCode": "LMS"
+  },
+  {
+    "PermissionId": 44,
+    "PermissionCode": "LMS_CONTENT_UPDATE",
+    "PermissionName": "Update Learning Content",
+    "ModuleCode": "LMS"
+  },
+  {
+    "PermissionId": 45,
+    "PermissionCode": "LMS_VIEW",
+    "PermissionName": "View Learning Content",
+    "ModuleCode": "LMS"
+  },
+  {
+    "PermissionId": 46,
+    "PermissionCode": "NOTIFICATION_BROADCAST",
+    "PermissionName": "Broadcast Notification",
+    "ModuleCode": "NOTIFICATION"
+  },
+  {
+    "PermissionId": 47,
+    "PermissionCode": "NOTIFICATION_CREATE",
+    "PermissionName": "Create Notification",
+    "ModuleCode": "NOTIFICATION"
+  },
+  {
+    "PermissionId": 48,
+    "PermissionCode": "NOTIFICATION_VIEW",
+    "PermissionName": "View Notification",
+    "ModuleCode": "NOTIFICATION"
+  },
+  {
+    "PermissionId": 49,
+    "PermissionCode": "PAYMENT_MANUAL_CREATE",
+    "PermissionName": "Create Manual Payment",
+    "ModuleCode": "PAYMENT"
+  },
+  {
+    "PermissionId": 50,
+    "PermissionCode": "PAYMENT_OVERRIDE",
+    "PermissionName": "Override Payment",
+    "ModuleCode": "PAYMENT"
+  },
+  {
+    "PermissionId": 51,
+    "PermissionCode": "PAYMENT_VIEW",
+    "PermissionName": "View Payment",
+    "ModuleCode": "PAYMENT"
+  },
+  {
+    "PermissionId": 52,
+    "PermissionCode": "PLACEMENT_MANAGE",
+    "PermissionName": "Manage Placement",
+    "ModuleCode": "PLACEMENT"
+  },
+  {
+    "PermissionId": 53,
+    "PermissionCode": "PLACEMENT_VIEW",
+    "PermissionName": "View Placement",
+    "ModuleCode": "PLACEMENT"
+  },
+  {
+    "PermissionId": 54,
+    "PermissionCode": "REFUND_APPROVE",
+    "PermissionName": "Approve Refund",
+    "ModuleCode": "REFUND"
+  },
+  {
+    "PermissionId": 55,
+    "PermissionCode": "REFUND_VIEW",
+    "PermissionName": "View Refund",
+    "ModuleCode": "REFUND"
+  },
+  {
+    "PermissionId": 56,
+    "PermissionCode": "REPORT_EXPORT",
+    "PermissionName": "Export Report",
+    "ModuleCode": "REPORT"
+  },
+  {
+    "PermissionId": 57,
+    "PermissionCode": "REPORT_SCHEDULE",
+    "PermissionName": "Schedule Report",
+    "ModuleCode": "REPORT"
+  },
+  {
+    "PermissionId": 58,
+    "PermissionCode": "REPORT_VIEW",
+    "PermissionName": "View Report",
+    "ModuleCode": "REPORT"
+  },
+  {
+    "PermissionId": 59,
+    "PermissionCode": "ROLE_MANAGE",
+    "PermissionName": "Manage Role",
+    "ModuleCode": "ROLE"
+  },
+  {
+    "PermissionId": 60,
+    "PermissionCode": "ROLE_PERMISSION_MANAGE",
+    "PermissionName": "Manage Role Permissions",
+    "ModuleCode": "ROLE"
+  },
+  {
+    "PermissionId": 61,
+    "PermissionCode": "ROLE_VIEW",
+    "PermissionName": "View Role",
+    "ModuleCode": "ROLE"
+  },
+  {
+    "PermissionId": 62,
+    "PermissionCode": "SCHOLARSHIP_CREATE",
+    "PermissionName": "Create Scholarship",
+    "ModuleCode": "SCHOLARSHIP"
+  },
+  {
+    "PermissionId": 63,
+    "PermissionCode": "SCHOLARSHIP_UPDATE",
+    "PermissionName": "Update Scholarship",
+    "ModuleCode": "SCHOLARSHIP"
+  },
+  {
+    "PermissionId": 64,
+    "PermissionCode": "SCHOLARSHIP_VIEW",
+    "PermissionName": "View Scholarship",
+    "ModuleCode": "SCHOLARSHIP"
+  },
+  {
+    "PermissionId": 65,
+    "PermissionCode": "SESSION_REVOKE",
+    "PermissionName": "Revoke Sessions",
+    "ModuleCode": "SESSION"
+  },
+  {
+    "PermissionId": 66,
+    "PermissionCode": "SESSION_VIEW",
+    "PermissionName": "View Sessions",
+    "ModuleCode": "SESSION"
+  },
+  {
+    "PermissionId": 67,
+    "PermissionCode": "SETTINGS_UPDATE",
+    "PermissionName": "Update Settings",
+    "ModuleCode": "SETTINGS"
+  },
+  {
+    "PermissionId": 68,
+    "PermissionCode": "SETTINGS_VIEW",
+    "PermissionName": "View Settings",
+    "ModuleCode": "SETTINGS"
+  },
+  {
+    "PermissionId": 69,
+    "PermissionCode": "STUDENT_APPROVE",
+    "PermissionName": "Approve Student",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 70,
+    "PermissionCode": "STUDENT_CREATE",
+    "PermissionName": "Create Student",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 71,
+    "PermissionCode": "STUDENT_REJECT",
+    "PermissionName": "Reject Student",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 72,
+    "PermissionCode": "STUDENT_STATUS_UPDATE",
+    "PermissionName": "Update Student Status",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 73,
+    "PermissionCode": "STUDENT_UPDATE",
+    "PermissionName": "Update Student",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 74,
+    "PermissionCode": "STUDENT_VIEW",
+    "PermissionName": "View Student",
+    "ModuleCode": "STUDENT"
+  },
+  {
+    "PermissionId": 75,
+    "PermissionCode": "SUPPORT_MANAGE",
+    "PermissionName": "Manage Support Ticket",
+    "ModuleCode": "SUPPORT"
+  },
+  {
+    "PermissionId": 76,
+    "PermissionCode": "SUPPORT_RESPOND",
+    "PermissionName": "Respond to Support Ticket",
+    "ModuleCode": "SUPPORT"
+  },
+  {
+    "PermissionId": 77,
+    "PermissionCode": "SUPPORT_VIEW",
+    "PermissionName": "View Support Ticket",
+    "ModuleCode": "SUPPORT"
+  },
+  {
+    "PermissionId": 78,
+    "PermissionCode": "TEACHER_ALLOCATE",
+    "PermissionName": "Allocate Teacher",
+    "ModuleCode": "TEACHER"
+  },
+  {
+    "PermissionId": 79,
+    "PermissionCode": "TEACHER_CREATE",
+    "PermissionName": "Create Teacher",
+    "ModuleCode": "TEACHER"
+  },
+  {
+    "PermissionId": 80,
+    "PermissionCode": "TEACHER_STATUS_UPDATE",
+    "PermissionName": "Update Teacher Status",
+    "ModuleCode": "TEACHER"
+  },
+  {
+    "PermissionId": 81,
+    "PermissionCode": "TEACHER_UPDATE",
+    "PermissionName": "Update Teacher",
+    "ModuleCode": "TEACHER"
+  },
+  {
+    "PermissionId": 82,
+    "PermissionCode": "TEACHER_VIEW",
+    "PermissionName": "View Teacher",
+    "ModuleCode": "TEACHER"
+  },
+  {
+    "PermissionId": 83,
+    "PermissionCode": "TEST_CREATE",
+    "PermissionName": "Create Test",
+    "ModuleCode": "TEST"
+  },
+  {
+    "PermissionId": 84,
+    "PermissionCode": "TEST_EVALUATE",
+    "PermissionName": "Evaluate Test",
+    "ModuleCode": "TEST"
+  },
+  {
+    "PermissionId": 85,
+    "PermissionCode": "TEST_RETAKE_AUTHORIZE",
+    "PermissionName": "Authorize Test Retake",
+    "ModuleCode": "TEST"
+  },
+  {
+    "PermissionId": 86,
+    "PermissionCode": "TEST_UPDATE",
+    "PermissionName": "Update Test",
+    "ModuleCode": "TEST"
+  },
+  {
+    "PermissionId": 87,
+    "PermissionCode": "TEST_VIEW",
+    "PermissionName": "View Test",
+    "ModuleCode": "TEST"
+  },
+  {
+    "PermissionId": 88,
+    "PermissionCode": "WEBSITE_MANAGE",
+    "PermissionName": "Manage Website Content",
+    "ModuleCode": "WEBSITE"
+  },
+  {
+    "PermissionId": 89,
+    "PermissionCode": "WEBSITE_VIEW",
+    "PermissionName": "View Website Content",
+    "ModuleCode": "WEBSITE"
+  }
+]

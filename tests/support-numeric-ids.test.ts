@@ -455,13 +455,15 @@ describe("support endpoints: categories, tickets, replies, notifications and aut
   });
 
   it("broadcasts to the chosen audience only, with the real recipient count", async () => {
-    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { title: "Holiday", messageBody: "Closed on Monday" }, auth("admin"))).status, 422, "audience is required");
-    const res = await server.post("/api/v1/support/notifications/broadcast", { audience: ["student"], title: "Holiday", messageBody: "Closed on Monday" }, auth("admin"));
+    // Normal Admin is restricted with 403 (NOTIFICATION_BROADCAST is Super Admin only)
+    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { audience: ["student"], title: "Holiday", messageBody: "Closed on Monday" }, auth("admin"))).status, 403);
+    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { title: "Holiday", messageBody: "Closed on Monday" }, auth("super_admin"))).status, 422, "audience is required");
+    const res = await server.post("/api/v1/support/notifications/broadcast", { audience: ["student"], title: "Holiday", messageBody: "Closed on Monday" }, auth("super_admin"));
     assert.equal(res.status, 201);
     const body = await json(res);
     assert.equal(body["data"].recipientCount, 2);
     assert.deepEqual(harness.support.notifications.map((n) => n.recipientUserId).sort(), [ids["student"], ids["student2"]].sort());
-    assert.ok(!harness.support.notifications.some((n) => n.recipientUserId === ids["admin"]), "the sender is not the recipient");
+    assert.ok(!harness.support.notifications.some((n) => n.recipientUserId === ids["super_admin"]), "the sender is not the recipient");
     assert.equal((await server.post("/api/v1/support/notifications/broadcast", { audience: ["student"], title: "x", messageBody: "yyyyy" }, auth("teacher"))).status, 403);
   });
 

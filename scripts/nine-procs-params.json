@@ -1,0 +1,650 @@
+{
+  "USP_NXA_Refresh_Session": [
+    {
+      "ProcedureName": "USP_NXA_Refresh_Session",
+      "ParameterName": "@CurrentRefreshTokenHash",
+      "DataType": "varbinary",
+      "MaxLength": 64,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Refresh_Session",
+      "ParameterName": "@NewRefreshTokenHash",
+      "DataType": "varbinary",
+      "MaxLength": 64,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Refresh_Session",
+      "ParameterName": "@SessionMinutes",
+      "DataType": "int",
+      "MaxLength": 4,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    }
+  ],
+  "USP_NXA_Assign_Teacher": [
+    {
+      "ProcedureName": "USP_NXA_Assign_Teacher",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Assign_Teacher",
+      "ParameterName": "@TeacherUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Assign_Teacher",
+      "ParameterName": "@CourseId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Assign_Teacher",
+      "ParameterName": "@BatchId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    }
+  ],
+  "USP_NXA_Create_Batch": [
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@CourseId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@BatchCode",
+      "DataType": "varchar",
+      "MaxLength": 40,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@BatchName",
+      "DataType": "nvarchar",
+      "MaxLength": 300,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@Capacity",
+      "DataType": "int",
+      "MaxLength": 4,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 5
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@StartDate",
+      "DataType": "date",
+      "MaxLength": 3,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 6
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@EndDate",
+      "DataType": "date",
+      "MaxLength": 3,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 7
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@ScheduleDescription",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 8
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Batch",
+      "ParameterName": "@TimeZoneId",
+      "DataType": "varchar",
+      "MaxLength": 100,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 9
+    }
+  ],
+  "USP_NXA_Create_Course": [
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@CourseCode",
+      "DataType": "varchar",
+      "MaxLength": 40,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@CourseName",
+      "DataType": "nvarchar",
+      "MaxLength": 400,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@CourseLevel",
+      "DataType": "varchar",
+      "MaxLength": 30,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@Description",
+      "DataType": "nvarchar",
+      "MaxLength": -1,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 5
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@ShortDescription",
+      "DataType": "nvarchar",
+      "MaxLength": 2000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 6
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@DurationValue",
+      "DataType": "int",
+      "MaxLength": 4,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 7
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@DurationUnit",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 8
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@ListPrice",
+      "DataType": "decimal",
+      "MaxLength": 9,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 9
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@CurrencyCode",
+      "DataType": "char",
+      "MaxLength": 3,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 10
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Course",
+      "ParameterName": "@InstituteId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 11
+    }
+  ],
+  "USP_NXA_Admin_Approve_Student": [
+    {
+      "ProcedureName": "USP_NXA_Admin_Approve_Student",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Admin_Approve_Student",
+      "ParameterName": "@StudentUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Admin_Approve_Student",
+      "ParameterName": "@Action",
+      "DataType": "varchar",
+      "MaxLength": 10,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Admin_Approve_Student",
+      "ParameterName": "@RejectionReason",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    }
+  ],
+  "USP_NXA_Update_Student_Status": [
+    {
+      "ProcedureName": "USP_NXA_Update_Student_Status",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Update_Student_Status",
+      "ParameterName": "@StudentUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Update_Student_Status",
+      "ParameterName": "@NewStatus",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    }
+  ],
+  "USP_NXA_Get_Pending_Students": [
+    {
+      "ProcedureName": "USP_NXA_Get_Pending_Students",
+      "ParameterName": "@AdminUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Get_Pending_Students",
+      "ParameterName": "@PageNumber",
+      "DataType": "int",
+      "MaxLength": 4,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Get_Pending_Students",
+      "ParameterName": "@PageSize",
+      "DataType": "int",
+      "MaxLength": 4,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Get_Pending_Students",
+      "ParameterName": "@Search",
+      "DataType": "nvarchar",
+      "MaxLength": 300,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    }
+  ],
+  "USP_NXA_Create_Teacher": [
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@FullName",
+      "DataType": "nvarchar",
+      "MaxLength": 300,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@Email",
+      "DataType": "nvarchar",
+      "MaxLength": 508,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@CountryCode",
+      "DataType": "varchar",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@MobileNumber",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@PasswordHash",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 5
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@CreatedByUserId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 6
+    },
+    {
+      "ProcedureName": "USP_NXA_Create_Teacher",
+      "ParameterName": "@InstituteId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 7
+    }
+  ],
+  "USP_NXA_Register_Student": [
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@FullName",
+      "DataType": "nvarchar",
+      "MaxLength": 300,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 1
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@Email",
+      "DataType": "nvarchar",
+      "MaxLength": 508,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 2
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@CountryCode",
+      "DataType": "varchar",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 3
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@MobileNumber",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 4
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@PasswordHash",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 5
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@CollegeName",
+      "DataType": "nvarchar",
+      "MaxLength": 400,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 6
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@Degree",
+      "DataType": "nvarchar",
+      "MaxLength": 200,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 7
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@Branch",
+      "DataType": "nvarchar",
+      "MaxLength": 200,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 8
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@PassingYear",
+      "DataType": "smallint",
+      "MaxLength": 2,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 9
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@InterestedCourseId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 10
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@DateOfBirth",
+      "DataType": "date",
+      "MaxLength": 3,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 11
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@Gender",
+      "DataType": "varchar",
+      "MaxLength": 30,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 12
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@AddressLine1",
+      "DataType": "nvarchar",
+      "MaxLength": 500,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 13
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@AddressLine2",
+      "DataType": "nvarchar",
+      "MaxLength": 500,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 14
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@City",
+      "DataType": "nvarchar",
+      "MaxLength": 200,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 15
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@State",
+      "DataType": "nvarchar",
+      "MaxLength": 200,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 16
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@Country",
+      "DataType": "nvarchar",
+      "MaxLength": 200,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 17
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@PostalCode",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 18
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@ResumeObjectKey",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 19
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@LinkedInUrl",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 20
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@GitHubUrl",
+      "DataType": "nvarchar",
+      "MaxLength": 1000,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 21
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@GuardianName",
+      "DataType": "nvarchar",
+      "MaxLength": 300,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 22
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@GuardianCountryCode",
+      "DataType": "varchar",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 23
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@GuardianMobile",
+      "DataType": "varchar",
+      "MaxLength": 20,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 24
+    },
+    {
+      "ProcedureName": "USP_NXA_Register_Student",
+      "ParameterName": "@InstituteId",
+      "DataType": "bigint",
+      "MaxLength": 8,
+      "IsOutput": false,
+      "HasDefaultValue": false,
+      "ParameterId": 25
+    }
+  ]
+}

@@ -132,6 +132,7 @@ export interface StudentFilter {
   courseId?: EntityId;
   batchId?: EntityId;
   passingYear?: string;
+  instituteId?: EntityId;
   /** Free-text across name, email, mobile and collegeName. */
   search?: string;
 }

@@ -12,31 +12,44 @@ import type {
   GlobalRoleRecord,
   InstituteSettingsRecord,
   RefundRecord,
+  SuperAdminAccountProfile,
   SuperAdminDashboardStats,
+  CreateInstituteInput,
+  UpdateInstituteInput,
+  InstituteRecord,
 } from "./admin.types";
 import type {
   AllocateTeacherBody,
+  ChangeSuperAdminPasswordBody,
+  CompleteSuperAdminTransferBody,
   CreateAdminBody,
   CreateBatchBody,
   CreateEnrollmentAdminBody,
   CreateRoleBody,
   CreateStudentAdminBody,
   CreateTeacherAdminBody,
-  UpdateTeacherAdminBody,
-  TeacherStatusBody,
+  InitiateSuperAdminTransferBody,
   InstituteSettingsBody,
+  RequestEmailChangeBody,
+  TeacherStatusBody,
   UpdateAdminBody,
   UpdateBatchBody,
+  UpdateSuperAdminProfileBody,
+  UpdateTeacherAdminBody,
+  VerifyEmailChangeBody,
 } from "./admin.validation";
 import type { Student } from "../students/student.types";
 import type { Teacher } from "../teachers/teacher.types";
+import type { CredentialRepository } from "../auth/credential.repository";
+import type { UserRepository } from "../users/user.repository";
+import type { OtpService } from "../auth/otp.service";
 import type { SessionRepository } from "../auth/session.repository";
 import type { VerificationService } from "../auth/verification.service";
 import { buildSystemConfigStatus, type SystemConfigStatus, type TestMailer } from "./system-config";
-import { generateTemporaryPassword, hashPassword } from "../auth/password.service";
+import { HttpStatus } from "../../utils/http-status";
+import { generateTemporaryPassword, hashPassword, validatePasswordPolicy, verifyPassword } from "../auth/password.service";
 import { DuplicateRecordError, RecordNotFoundError } from "../../repositories/repository.errors";
 import { ApiError } from "../../utils/api-error";
-import { HttpStatus } from "../../utils/http-status";
 import { AdminRuleViolationError, type EnrollmentStatusValue } from "./admin.repository";
 import type { BatchStatusValue } from "./admin.validation";
 import { logger } from "../../utils/logger";
@@ -54,6 +67,9 @@ export interface AdminServiceDeps {
    * their password reset. A factory so the container resolves it lazily.
    */
   sessions?: () => SessionRepository;
+  credentials?: () => CredentialRepository;
+  users?: () => UserRepository;
+  otp?: OtpService;
   /**
    * Email OTP issue (BR-001), reused from the auth module for admin-created
    * students. Absent when the OTP store is not configured; the response then
@@ -69,6 +85,11 @@ export interface AdminServiceDeps {
   configSource?: NodeJS.ProcessEnv;
   /** Called after settings are saved (the maintenance guard drops its cached state). */
   onSettingsChanged?: () => void;
+  /**
+   * Whether the underlying persistence supports multi-institute tenancy.
+   * If false or not supported by the repository, Normal Admin creation fails closed.
+   */
+  supportsInstituteTenancy?: boolean;
 }
 
 /** Outcome of one BR-001 verification channel for a newly created student. */
@@ -92,7 +113,7 @@ export interface StudentAccountCreated extends StaffAccountCreated<AdminCreatedS
 }
 
 export interface AdminService {
-  getDashboardStats(): Promise<DashboardStats>;
+  getDashboardStats(instituteId?: string): Promise<DashboardStats>;
   /** D15 placement rate for a chosen IST date range (inclusive). */
   getPlacementRate(range: { from: string; to: string }): Promise<{ from: string; to: string; completedStudents: number; placedStudents: number; placementRate: number | null }>;
   getSuperAdminDashboardStats(): Promise<SuperAdminDashboardStats>;
@@ -105,8 +126,15 @@ export interface AdminService {
   setAdminStatus(actorId: EntityId, id: EntityId, status: UserStatus): Promise<AdminProfile>;
   resetAdminPassword(actorId: EntityId, id: EntityId): Promise<{ temporaryPassword: string }>;
 
+  // Institutes
+  getInstitutes(): Promise<InstituteRecord[]>;
+  getInstituteById(id: EntityId): Promise<InstituteRecord | null>;
+  createInstitute(actorId: EntityId, input: CreateInstituteInput): Promise<InstituteRecord>;
+  updateInstitute(actorId: EntityId, id: EntityId, input: UpdateInstituteInput): Promise<InstituteRecord>;
+  setInstituteStatus(actorId: EntityId, id: EntityId, isActive: boolean): Promise<InstituteRecord>;
+
   // Batches
-  getBatches(filter?: { courseId?: string | undefined; status?: string | undefined }): Promise<BatchRecord[]>;
+  getBatches(filter?: { courseId?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<BatchRecord[]>;
   getBatchById(id: EntityId): Promise<BatchRecord | null>;
   createBatch(actorId: EntityId, input: CreateBatchBody): Promise<BatchRecord>;
   updateBatch(actorId: EntityId, id: EntityId, input: UpdateBatchBody): Promise<BatchRecord>;
@@ -121,6 +149,7 @@ export interface AdminService {
     courseId?: string | undefined;
     batchId?: string | undefined;
     status?: string | undefined;
+    instituteId?: string | undefined;
   }): Promise<EnrollmentAdminRecord[]>;
   createEnrollment(actorId: EntityId, input: CreateEnrollmentAdminBody): Promise<EnrollmentAdminRecord>;
   setEnrollmentStatus(actorId: EntityId, id: EntityId, status: EnrollmentStatusValue, reason?: string): Promise<EnrollmentAdminRecord>;
@@ -161,16 +190,27 @@ export interface AdminService {
 
   // Roles & Permissions
   getRoles(): Promise<GlobalRoleRecord[]>;
+  getUserPermissions?(userId: EntityId): Promise<string[]>;
+  getRolePermissions?(roleId: EntityId): Promise<string[]>;
   createRole(actorId: EntityId, input: CreateRoleBody): Promise<GlobalRoleRecord>;
   updateRolePermissions(actorId: EntityId, roleId: EntityId, permissions: string[]): Promise<GlobalRoleRecord>;
 
   // User & Teacher Oversight
   unlockAccount(actorId: EntityId, userId: EntityId): Promise<void>;
-  getTeachers(filter?: { search?: string | undefined; status?: string | undefined }): Promise<Teacher[]>;
+  getTeachers(filter?: { search?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<Teacher[]>;
   createTeacher(actorId: EntityId, input: CreateTeacherAdminBody): Promise<StaffAccountCreated<Teacher>>;
   updateTeacher(actorId: EntityId, id: EntityId, input: UpdateTeacherAdminBody): Promise<{ record: Teacher; changed: boolean }>;
   setTeacherStatus(actorId: EntityId, id: EntityId, input: TeacherStatusBody): Promise<{ record: Teacher; changed: boolean }>;
   createStudent(actorId: EntityId, input: CreateStudentAdminBody): Promise<StudentAccountCreated>;
+
+  // Super Admin Account & Ownership Transfer
+  getSuperAdminAccount(userId: EntityId): Promise<SuperAdminAccountProfile>;
+  updateSuperAdminProfile(userId: EntityId, input: UpdateSuperAdminProfileBody): Promise<SuperAdminAccountProfile>;
+  changeSuperAdminPassword(userId: EntityId, input: ChangeSuperAdminPasswordBody): Promise<{ message: string }>;
+  requestSuperAdminEmailChange(userId: EntityId, input: RequestEmailChangeBody): Promise<{ message: string; email: string }>;
+  verifySuperAdminEmailChange(userId: EntityId, input: VerifyEmailChangeBody): Promise<SuperAdminAccountProfile>;
+  initiateSuperAdminTransfer(userId: EntityId, input: InitiateSuperAdminTransferBody): Promise<{ message: string; challengeId: string }>;
+  completeSuperAdminTransfer(input: CompleteSuperAdminTransferBody): Promise<{ message: string }>;
 }
 
 /**
@@ -187,9 +227,12 @@ const rbacUnavailable = (): ApiError =>
   new ApiError(
     HttpStatus.UNPROCESSABLE_ENTITY,
     "Role and permission management is not available yet: the permission catalog and role-permission " +
-      "tables have not been verified. No change was made.",
+    "tables have not been verified. No change was made.",
     "RBAC_CATALOG_UNAVAILABLE",
   );
+
+const internalError = (message: string): ApiError =>
+  new ApiError(HttpStatus.INTERNAL_SERVER_ERROR, message, "INTERNAL_SERVER_ERROR");
 
 /** Translates repository-layer errors into HTTP errors at the service edge. */
 const mapRepoErrors = async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -211,7 +254,15 @@ const mapRepoErrors = async <T>(fn: () => Promise<T>): Promise<T> => {
       throw ApiError.notFound(`${label} not found`);
     }
     if (err instanceof AdminRuleViolationError) {
-      throw new ApiError(err.status === 409 ? HttpStatus.CONFLICT : HttpStatus.UNPROCESSABLE_ENTITY, err.message, err.code);
+      const status =
+        err.status === 401
+          ? HttpStatus.UNAUTHORIZED
+          : err.status === 403
+            ? HttpStatus.FORBIDDEN
+            : err.status === 409
+              ? HttpStatus.CONFLICT
+              : HttpStatus.UNPROCESSABLE_ENTITY;
+      throw new ApiError(status, err.message, err.code);
     }
     throw err;
   }
@@ -258,8 +309,8 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
   };
 
   return {
-    async getDashboardStats(): Promise<DashboardStats> {
-      const base = await deps.admin.getDashboardStats();
+    async getDashboardStats(instituteId?: string): Promise<DashboardStats> {
+      const base = await deps.admin.getDashboardStats(instituteId);
       // D15: placement rate for the current Indian financial year to date.
       const period = { from: financialYearStartDay(), to: istToday() };
       const rate = await placementRateFor(period);
@@ -297,6 +348,27 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
     },
 
     async createAdmin(actorId: EntityId, input: CreateAdminBody): Promise<StaffAccountCreated<AdminProfile>> {
+      if (input.adminLevel?.toLowerCase().includes("super")) {
+        throw ApiError.badRequest("Normal Admin cannot be assigned Super Admin level.", "INVALID_ADMIN_LEVEL");
+      }
+      const tenancySupported = deps.supportsInstituteTenancy ?? deps.admin.supportsInstituteTenancy ?? false;
+      if (!tenancySupported) {
+        throw new ApiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "Normal Admin creation is temporarily unavailable: mandatory institute assignment and isolation schema have not been provisioned in the database. No account was created.",
+          "INSTITUTE_TENANCY_UNAVAILABLE",
+        );
+      }
+      if (!input.instituteId || input.instituteId.trim() === "") {
+        throw ApiError.unprocessable("Institute assignment is mandatory for Normal Admin creation.", "INSTITUTE_REQUIRED");
+      }
+      const institute = await deps.admin.findInstituteById(input.instituteId);
+      if (!institute) {
+        throw ApiError.notFound("The assigned institute does not exist.", "INSTITUTE_NOT_FOUND");
+      }
+      if (!institute.isActive) {
+        throw ApiError.forbidden("Cannot assign an inactive institute to an administrator.", "INSTITUTE_INACTIVE");
+      }
       const temporaryPassword = generateTemporaryPassword();
       const passwordHash = await hashPassword(temporaryPassword);
       // The account and its audit row are one transaction (SEC audit logs).
@@ -310,6 +382,17 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
     },
 
     async updateAdmin(actorId: EntityId, id: EntityId, input: UpdateAdminBody): Promise<AdminProfile> {
+      const existing = await deps.admin.findAdminById(id);
+      if (!existing) throw ApiError.notFound("Admin account not found");
+      if (existing.role === "super_admin") {
+        throw ApiError.forbidden(
+          "The Super Admin account cannot be modified through ordinary Admin management.",
+          "SUPER_ADMIN_IMMUTABLE",
+        );
+      }
+      if (input.department?.toLowerCase().includes("super")) {
+        throw ApiError.badRequest("Normal Admin cannot be promoted to Super Admin level.", "INVALID_ADMIN_LEVEL");
+      }
       // Audited in the change's transaction; saving the same values writes nothing and no audit.
       return mapRepoErrors(() =>
         deps.admin.updateAdmin(id, input, staffAudit(actorId, "UPDATE_ADMIN", "ADMIN_MGMT", "AdminProfile", `Updated admin details`)),
@@ -320,9 +403,16 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       if (String(actorId) === String(id)) {
         throw ApiError.forbidden("You cannot change the status of your own account", "SELF_STATUS_CHANGE");
       }
-      // A no-op (status already set) writes nothing and is not audited.
       const current = await deps.admin.findAdminById(id);
-      if (current && current.status === status) return current;
+      if (!current) throw ApiError.notFound("Admin account not found");
+      if (current.role === "super_admin") {
+        throw ApiError.forbidden(
+          "The Super Admin account status cannot be modified through ordinary Admin management.",
+          "SUPER_ADMIN_IMMUTABLE",
+        );
+      }
+      // A no-op (status already set) writes nothing and is not audited.
+      if (current.status === status) return current;
       const updated = await mapRepoErrors(() =>
         deps.admin.setAdminStatus(id, status, staffAudit(actorId, "SET_ADMIN_STATUS", "ADMIN_MGMT", "AdminProfile", `Status set to ${status}`)),
       );
@@ -336,6 +426,14 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
     async resetAdminPassword(actorId: EntityId, id: EntityId): Promise<{ temporaryPassword: string }> {
       if (String(actorId) === String(id)) {
         throw ApiError.forbidden("Use change-password for your own account", "SELF_PASSWORD_RESET");
+      }
+      const current = await deps.admin.findAdminById(id);
+      if (!current) throw ApiError.notFound("Admin account not found");
+      if (current.role === "super_admin") {
+        throw ApiError.forbidden(
+          "The Super Admin account password cannot be reset through ordinary Admin management.",
+          "SUPER_ADMIN_IMMUTABLE",
+        );
       }
       const temporaryPassword = generateTemporaryPassword();
       const passwordHash = await hashPassword(temporaryPassword);
@@ -353,7 +451,7 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       return { temporaryPassword };
     },
 
-    async getBatches(filter?: { courseId?: string | undefined; status?: string | undefined }): Promise<BatchRecord[]> {
+    async getBatches(filter?: { courseId?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<BatchRecord[]> {
       return deps.admin.findBatches(filter);
     },
 
@@ -419,6 +517,7 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       courseId?: string | undefined;
       batchId?: string | undefined;
       status?: string | undefined;
+      instituteId?: string | undefined;
     }): Promise<EnrollmentAdminRecord[]> {
       return deps.admin.findEnrollments(filter);
     },
@@ -542,7 +641,7 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       throw new ApiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
         "Platform configuration is read-only here: it is set in the server environment. " +
-          "Edit institute details from Institute Settings.",
+        "Edit institute details from Institute Settings.",
         "SYSTEM_CONFIG_READ_ONLY",
       );
     },
@@ -603,14 +702,43 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       return deps.admin.findRoles();
     },
 
-    // Role creation and permission mapping wait for the verified permission
-    // catalog and role-permission tables. Refused explicitly: the previous
-    // implementation returned the submitted permissions without storing them.
+    async getUserPermissions(userId: EntityId): Promise<string[]> {
+      if (deps.admin.getUserPermissions) {
+        return deps.admin.getUserPermissions(userId);
+      }
+      return [];
+    },
+
+    async getRolePermissions(roleId: EntityId): Promise<string[]> {
+      if (deps.admin.getRolePermissions) {
+        return deps.admin.getRolePermissions(roleId);
+      }
+      const roles = await deps.admin.findRoles();
+      const role = roles.find((r) => String(r.id) === String(roleId));
+      return role ? role.permissions : [];
+    },
+
+    // Role creation waits for verified stored procedures / schema.
     async createRole(): Promise<never> {
       throw rbacUnavailable();
     },
 
-    async updateRolePermissions(): Promise<never> {
+    async updateRolePermissions(actorId: EntityId, roleId: EntityId, permissions: string[]): Promise<GlobalRoleRecord> {
+      if (deps.admin.updateRolePermissions) {
+        return mapRepoErrors(() =>
+          deps.admin.updateRolePermissions!(
+            roleId,
+            permissions,
+            staffAudit(
+              actorId,
+              "UPDATE_ROLE_PERMISSIONS",
+              "ROLE_MGMT",
+              "RolePermissions",
+              `Updated permissions for role ${roleId}`,
+            ),
+          ),
+        );
+      }
       throw rbacUnavailable();
     },
 
@@ -621,7 +749,7 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
       );
     },
 
-    async getTeachers(filter?: { search?: string | undefined; status?: string | undefined }): Promise<Teacher[]> {
+    async getTeachers(filter?: { search?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<Teacher[]> {
       return deps.admin.findTeachers(filter);
     },
 
@@ -640,6 +768,15 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
     },
 
     async createTeacher(actorId: EntityId, input: CreateTeacherAdminBody): Promise<StaffAccountCreated<Teacher>> {
+      if (input.instituteId) {
+        const institute = await deps.admin.findInstituteById(input.instituteId);
+        if (!institute) {
+          throw ApiError.notFound("The assigned institute does not exist.", "INSTITUTE_NOT_FOUND");
+        }
+        if (!institute.isActive) {
+          throw ApiError.forbidden("Cannot assign an inactive institute to a teacher.", "INSTITUTE_INACTIVE");
+        }
+      }
       const temporaryPassword = generateTemporaryPassword();
       const passwordHash = await hashPassword(temporaryPassword);
       // The account and its audit row are one transaction (SEC audit logs).
@@ -692,6 +829,195 @@ export const createAdminService = (deps: AdminServiceDeps): AdminService => {
         temporaryPassword,
         verification: { email, mobile: { status: "deferred", reason: MOBILE_OTP_DEFERRED_REASON } },
       };
+    },
+
+    // Institutes
+    async getInstitutes(): Promise<InstituteRecord[]> {
+      return deps.admin.findInstitutes();
+    },
+
+    async getInstituteById(id: EntityId): Promise<InstituteRecord | null> {
+      return deps.admin.findInstituteById(id);
+    },
+
+    async createInstitute(actorId: EntityId, input: CreateInstituteInput): Promise<InstituteRecord> {
+      return mapRepoErrors(() => deps.admin.createInstitute(input, actorId));
+    },
+
+    async updateInstitute(actorId: EntityId, id: EntityId, input: UpdateInstituteInput): Promise<InstituteRecord> {
+      return mapRepoErrors(() => deps.admin.updateInstitute(id, input, actorId));
+    },
+
+    async setInstituteStatus(actorId: EntityId, id: EntityId, isActive: boolean): Promise<InstituteRecord> {
+      return mapRepoErrors(() => deps.admin.setInstituteStatus(id, isActive, actorId));
+    },
+
+    // Super Admin Account Management & Ownership Transfer
+    async getSuperAdminAccount(userId: EntityId): Promise<SuperAdminAccountProfile> {
+      const profile = await deps.admin.getSuperAdminProfile(userId);
+      if (!profile) {
+        throw ApiError.notFound("Super Admin profile not found.");
+      }
+      return profile;
+    },
+
+    async updateSuperAdminProfile(userId: EntityId, input: UpdateSuperAdminProfileBody): Promise<SuperAdminAccountProfile> {
+      if (!deps.credentials) throw internalError("Credentials service not wired.");
+      const creds = await deps.credentials().findByUserId(userId);
+      if (!creds) throw ApiError.unauthorized("Credentials not found.");
+      const verified = await verifyPassword(creds.passwordHash, input.currentPassword);
+      if (!verified.valid) {
+        throw ApiError.unauthorized("Current password verification failed.", "INVALID_CURRENT_PASSWORD");
+      }
+      return mapRepoErrors(() =>
+        deps.admin.updateSuperAdminProfile(
+          userId,
+          { name: input.name, mobile: input.mobile, employeeCode: input.employeeCode },
+          staffAudit(userId, "UPDATE_SUPER_ADMIN_PROFILE", "SUPER_ADMIN_MGMT", "SuperAdmin", "Updated Super Admin profile details"),
+        ),
+      );
+    },
+
+    async changeSuperAdminPassword(userId: EntityId, input: ChangeSuperAdminPasswordBody): Promise<{ message: string }> {
+      if (!deps.credentials) throw internalError("Credentials service not wired.");
+      const creds = await deps.credentials().findByUserId(userId);
+      if (!creds) throw ApiError.unauthorized("Credentials not found.");
+      const verified = await verifyPassword(creds.passwordHash, input.currentPassword);
+      if (!verified.valid) {
+        throw ApiError.unauthorized("Current password verification failed.", "INVALID_CURRENT_PASSWORD");
+      }
+      const policy = validatePasswordPolicy(input.newPassword);
+      if (!policy.valid) {
+        const msg = policy.issues.map((i) => i.message).join(", ") || "Password does not meet complexity requirements.";
+        throw ApiError.badRequest(msg, "WEAK_PASSWORD");
+      }
+      const newHash = await hashPassword(input.newPassword);
+      await deps.credentials().changePassword({
+        userId,
+        expectedCurrentHash: creds.passwordHash,
+        newPasswordHash: newHash,
+      });
+      if (deps.sessions) {
+        await deps.sessions().revokeAllForUser({ userId, reason: "password_changed" });
+      }
+      return { message: "Super Admin password changed successfully. Please log in again." };
+    },
+
+    async requestSuperAdminEmailChange(userId: EntityId, input: RequestEmailChangeBody): Promise<{ message: string; email: string }> {
+      if (!deps.credentials) throw internalError("Credentials service not wired.");
+      const creds = await deps.credentials().findByUserId(userId);
+      if (!creds) throw ApiError.unauthorized("Credentials not found.");
+      const verified = await verifyPassword(creds.passwordHash, input.currentPassword);
+      if (!verified.valid) {
+        throw ApiError.unauthorized("Current password verification failed.", "INVALID_CURRENT_PASSWORD");
+      }
+      if (!deps.otp) throw internalError("OTP service not wired.");
+      const issueRes = await deps.otp.issue({
+        userId,
+        purpose: "email_change",
+        destination: input.newEmail,
+      });
+      if (issueRes.outcome === "failure") {
+        if (issueRes.reason === "cooldown_active") {
+          throw ApiError.tooManyRequests(`Please wait ${issueRes.retryAfterSeconds ?? 60} seconds before requesting another code.`);
+        }
+        throw internalError("Failed to issue verification code.");
+      }
+      return { message: "Verification code sent to the new email address.", email: input.newEmail };
+    },
+
+    async verifySuperAdminEmailChange(userId: EntityId, input: VerifyEmailChangeBody): Promise<SuperAdminAccountProfile> {
+      if (!deps.credentials) throw internalError("Credentials service not wired.");
+      const creds = await deps.credentials().findByUserId(userId);
+      if (!creds) throw ApiError.unauthorized("Credentials not found.");
+      const verified = await verifyPassword(creds.passwordHash, input.currentPassword);
+      if (!verified.valid) {
+        throw ApiError.unauthorized("Current password verification failed.", "INVALID_CURRENT_PASSWORD");
+      }
+      if (!deps.otp) throw internalError("OTP service not wired.");
+      const otpRes = await deps.otp.verify({
+        userId,
+        purpose: "email_change",
+        code: input.code,
+      });
+      if (otpRes.outcome === "failure") {
+        throw ApiError.badRequest("Invalid or expired verification code.", "INVALID_OTP");
+      }
+      return mapRepoErrors(() =>
+        deps.admin.updateSuperAdminEmail(
+          userId,
+          input.newEmail,
+          staffAudit(userId, "UPDATE_SUPER_ADMIN_EMAIL", "SUPER_ADMIN_MGMT", "SuperAdmin", `Updated Super Admin email to ${input.newEmail}`),
+        ),
+      );
+    },
+
+    async initiateSuperAdminTransfer(userId: EntityId, input: InitiateSuperAdminTransferBody): Promise<{ message: string; challengeId: string }> {
+      if (!deps.credentials) throw internalError("Credentials service not wired.");
+      const creds = await deps.credentials().findByUserId(userId);
+      if (!creds) throw ApiError.unauthorized("Credentials not found.");
+      const verified = await verifyPassword(creds.passwordHash, input.currentPassword);
+      if (!verified.valid) {
+        throw ApiError.unauthorized("Current password verification failed.", "INVALID_CURRENT_PASSWORD");
+      }
+      if (!deps.otp) throw internalError("OTP service not wired.");
+      const issueRes = await deps.otp.issue({
+        userId,
+        purpose: "ownership_transfer",
+        destination: input.newOwnerEmail,
+      });
+      if (issueRes.outcome === "failure") {
+        if (issueRes.reason === "cooldown_active") {
+          throw ApiError.tooManyRequests(`Please wait ${issueRes.retryAfterSeconds ?? 60} seconds before requesting another code.`);
+        }
+        throw internalError("Failed to issue transfer verification code.");
+      }
+      return { message: "Ownership transfer initiated. Verification code sent to new owner email.", challengeId: userId };
+    },
+
+    async completeSuperAdminTransfer(input: CompleteSuperAdminTransferBody): Promise<{ message: string }> {
+      const superAdmins = await deps.admin.findAdmins({ status: "active" });
+      const currentSuper = superAdmins.find((a) => a.role === "super_admin");
+      if (!currentSuper) throw ApiError.notFound("Active Super Admin account not found.");
+
+      if (!deps.otp) throw internalError("OTP service not wired.");
+      const otpRes = await deps.otp.verify({
+        userId: currentSuper.id,
+        purpose: "ownership_transfer",
+        code: input.code,
+      });
+      if (otpRes.outcome === "failure") {
+        throw ApiError.badRequest("Invalid or expired transfer verification code.", "INVALID_OTP");
+      }
+      const policy = validatePasswordPolicy(input.newPassword);
+      if (!policy.valid) {
+        const msg = policy.issues.map((i) => i.message).join(", ") || "Password does not meet complexity requirements.";
+        throw ApiError.badRequest(msg, "WEAK_PASSWORD");
+      }
+      const newHash = await hashPassword(input.newPassword);
+      const roles = await deps.admin.findRoles();
+      const superRole = roles.find((r) => r.roleCode === "super_admin");
+      if (!superRole) throw internalError("Super Admin role not found.");
+
+      await mapRepoErrors(() =>
+        deps.admin.transferSuperAdminOwnership(
+          currentSuper.id,
+          {
+            newOwnerName: input.newOwnerName,
+            newOwnerEmail: input.newOwnerEmail,
+            newOwnerMobile: input.newOwnerMobile,
+            newOwnerEmployeeCode: input.newOwnerEmployeeCode,
+            newPasswordHash: newHash,
+          },
+          staffAudit(currentSuper.id, "TRANSFER_OWNERSHIP", "SUPER_ADMIN_MGMT", "SuperAdmin", `Transferred Super Admin ownership to ${input.newOwnerEmail}`),
+        ),
+      );
+
+      if (deps.sessions) {
+        await deps.sessions().revokeAllForUser({ userId: currentSuper.id, reason: "admin_terminated" });
+      }
+
+      return { message: "Super Admin ownership successfully transferred. All prior sessions revoked." };
     },
   };
 };

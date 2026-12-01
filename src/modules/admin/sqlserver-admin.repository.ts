@@ -3,19 +3,26 @@ import sql from "mssql";
 import type { EntityId } from "../../contracts/identifier.contract";
 import type { UserRole, UserStatus } from "../../contracts/user.contract";
 import { getSqlServerPool } from "../../db/sqlserver.pool";
+import { executeStoredProcedure } from "../../db/sqlserver-sp";
 import { RecordNotFoundError } from "../../repositories/repository.errors";
 import type {
   AdminCreatedStudent,
   AdminProfile,
   AuditLogRecord,
   BatchRecord,
+  CreateInstituteInput,
   DashboardStats,
   EnrollmentAdminRecord,
   FinancialOverrideRecord,
   GlobalRoleRecord,
+  InstituteRecord,
   InstituteSettingsRecord,
   RefundRecord,
+  SuperAdminAccountProfile,
   SuperAdminDashboardStats,
+  TransferSuperAdminOwnershipInput,
+  UpdateInstituteInput,
+  UpdateSuperAdminProfileInput,
 } from "./admin.types";
 import type { AdminRepository, StaffAudit } from "./admin.repository";
 import type { Student } from "../students/student.types";
@@ -34,6 +41,7 @@ import {
 } from "./admin.repository";
 import type { BatchStatusValue } from "./admin.validation";
 import { financialYearLabel, financialYearStart, istMonthStart } from "./reporting-period";
+import { ALL_PERMISSIONS } from "../auth/permissions";
 
 export interface AuditLogInput {
   actorUserId: EntityId;
@@ -192,11 +200,18 @@ const toUserStatus = (raw: string | null | undefined): UserStatus => {
 };
 
 export class SqlServerAdminRepository implements AdminRepository {
+  /**
+   * Microsoft SQL Server 2025 schema has dbo.NXA_Institutes table
+   * and InstituteId columns in profiles, courses, batches.
+   * Multi-institute tenancy is supported by the database schema.
+   */
+  readonly supportsInstituteTenancy = true;
+
   constructor(
     private readonly poolOrFactory:
       | sql.ConnectionPool
       | (() => Promise<sql.ConnectionPool>) = getSqlServerPool,
-  ) {}
+  ) { }
 
   private async getPool(): Promise<sql.ConnectionPool> {
     return typeof this.poolOrFactory === "function"
@@ -255,11 +270,46 @@ export class SqlServerAdminRepository implements AdminRepository {
     });
   }
 
-  async getDashboardStats(): Promise<DashboardStats> {
+  async getDashboardStats(instituteId?: string): Promise<DashboardStats> {
     const pool = await this.getPool();
 
+    const uReq = pool.request();
+    let uWhere = "";
+    if (instituteId && /^[0-9]+$/.test(instituteId)) {
+      uReq.input("instId", sql.BigInt, instituteId);
+      uWhere = " AND ((sp.InstituteId = @instId) OR (tp.InstituteId = @instId))";
+    }
+
+    const cReq = pool.request();
+    let cQuery = `SELECT COUNT(1) AS cnt FROM dbo.NXA_Courses WHERE DeletedAt IS NULL`;
+    if (instituteId && /^[0-9]+$/.test(instituteId)) {
+      cReq.input("instId", sql.BigInt, instituteId);
+      cQuery += ` AND InstituteId = @instId`;
+    }
+
+    const bReq = pool.request();
+    let bQuery = `SELECT COUNT(1) AS cnt FROM dbo.NXA_Batches b`;
+    if (instituteId && /^[0-9]+$/.test(instituteId)) {
+      bReq.input("instId", sql.BigInt, instituteId);
+      bQuery += ` JOIN dbo.NXA_Courses c ON c.CourseId = b.CourseId WHERE LOWER(b.Status) IN ('upcoming', 'ongoing') AND c.InstituteId = @instId`;
+    } else {
+      bQuery += ` WHERE LOWER(b.Status) IN ('upcoming', 'ongoing')`;
+    }
+
+    const eReq = pool.request();
+    let eQuery = `
+      SELECT
+        COUNT(1) AS total,
+        SUM(CASE WHEN UPPER(e.EnrollmentStatus) = 'APPROVED_UNPAID' THEN e.FinalAmount ELSE 0 END) AS pendingFees
+      FROM dbo.NXA_Enrollments e
+    `;
+    if (instituteId && /^[0-9]+$/.test(instituteId)) {
+      eReq.input("instId", sql.BigInt, instituteId);
+      eQuery += ` JOIN dbo.NXA_Courses c ON c.CourseId = e.CourseId WHERE c.InstituteId = @instId`;
+    }
+
     const [uCounts, cCount, bCount, eStats] = await Promise.all([
-      pool.request().query<{ role: string; status: string; approval: string | null; cnt: number }>(`
+      uReq.query<{ role: string; status: string; approval: string | null; cnt: number }>(`
         SELECT x.role, x.status, x.approval, COUNT(1) AS cnt
         FROM (
           SELECT
@@ -268,22 +318,14 @@ export class SqlServerAdminRepository implements AdminRepository {
             LOWER(sp.ApprovalStatus) AS approval
           FROM dbo.NXA_Users u
           LEFT JOIN dbo.NXA_StudentProfiles sp ON sp.UserId = u.UserId
-          WHERE u.DeletedAt IS NULL
+          LEFT JOIN dbo.NXA_TeacherProfiles tp ON tp.UserId = u.UserId
+          WHERE u.DeletedAt IS NULL${uWhere}
         ) x
         GROUP BY x.role, x.status, x.approval
       `),
-      pool.request().query<{ cnt: number }>(`
-        SELECT COUNT(1) AS cnt FROM dbo.NXA_Courses WHERE DeletedAt IS NULL
-      `),
-      pool.request().query<{ cnt: number }>(`
-        SELECT COUNT(1) AS cnt FROM dbo.NXA_Batches WHERE LOWER(Status) IN ('upcoming', 'ongoing')
-      `),
-      pool.request().query<{ total: number; pendingFees: number | null }>(`
-        SELECT
-          COUNT(1) AS total,
-          SUM(CASE WHEN UPPER(EnrollmentStatus) = 'APPROVED_UNPAID' THEN FinalAmount ELSE 0 END) AS pendingFees
-        FROM dbo.NXA_Enrollments
-      `),
+      cReq.query<{ cnt: number }>(cQuery),
+      bReq.query<{ cnt: number }>(bQuery),
+      eReq.query<{ total: number; pendingFees: number | null }>(eQuery),
     ]);
 
     let totalStudents = 0;
@@ -452,6 +494,8 @@ export class SqlServerAdminRepository implements AdminRepository {
     CreatedAt: Date;
     EmployeeCode: string | null;
     AdminLevel: string | null;
+    InstituteId?: number | bigint | null;
+    InstituteName?: string | null;
   }): AdminProfile {
     return {
       id: String(r.UserId),
@@ -466,6 +510,8 @@ export class SqlServerAdminRepository implements AdminRepository {
       permissions: [],
       ...(r.EmployeeCode ? { employeeCode: r.EmployeeCode } : {}),
       ...(r.AdminLevel ? { adminLevel: r.AdminLevel } : {}),
+      ...(r.InstituteId !== undefined && r.InstituteId !== null ? { instituteId: String(r.InstituteId) } : {}),
+      ...(r.InstituteName ? { instituteName: r.InstituteName } : {}),
       createdAt: r.CreatedAt.toISOString(),
     };
   }
@@ -481,9 +527,12 @@ export class SqlServerAdminRepository implements AdminRepository {
         u.AccountStatus,
         u.CreatedAt,
         ap.EmployeeCode,
-        ap.AdminLevel
+        ap.AdminLevel,
+        ap.InstituteId,
+        inst.InstituteName
       FROM dbo.NXA_Users u
       LEFT JOIN dbo.NXA_AdminProfiles ap ON ap.UserId = u.UserId
+      LEFT JOIN dbo.NXA_Institutes inst ON inst.InstituteId = ap.InstituteId
       WHERE u.DeletedAt IS NULL AND ${hasRole("u", ADMIN_ROLE_CODES)} AND ${where}
     `;
   }
@@ -527,15 +576,17 @@ export class SqlServerAdminRepository implements AdminRepository {
     permissions?: string[] | undefined;
     adminLevel?: string | undefined;
     employeeCode?: string | undefined;
+    instituteId?: string | undefined;
   }, audit?: StaffAudit): Promise<AdminProfile> {
     const userId = await this.insertStaffUser({ ...input, roleCode: "admin" }, async (tx, newUserId) => {
       const apReq = tx.request();
       apReq.input("userId", sql.BigInt, newUserId);
       apReq.input("empCode", sql.VarChar(40), input.employeeCode ?? `ADM-${newUserId}`);
       apReq.input("level", sql.VarChar(20), (input.adminLevel ?? input.department ?? "General").slice(0, 20));
+      apReq.input("instId", sql.BigInt, input.instituteId ? input.instituteId : null);
       await apReq.query(`
-        INSERT INTO dbo.NXA_AdminProfiles (UserId, EmployeeCode, AdminLevel, IsActive, CreatedAt)
-        VALUES (@userId, @empCode, @level, 1, SYSUTCDATETIME())
+        INSERT INTO dbo.NXA_AdminProfiles (UserId, InstituteId, EmployeeCode, AdminLevel, IsActive, CreatedAt)
+        VALUES (@userId, @instId, @empCode, @level, 1, SYSUTCDATETIME())
       `);
       await writeStaffAudit(tx, audit, newUserId);
     });
@@ -843,7 +894,7 @@ export class SqlServerAdminRepository implements AdminRepository {
     };
   }
 
-  async findBatches(filter?: { courseId?: string | undefined; status?: string | undefined }): Promise<BatchRecord[]> {
+  async findBatches(filter?: { courseId?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<BatchRecord[]> {
     const pool = await this.getPool();
     const req = pool.request();
     const conditions: string[] = ["1=1"];
@@ -856,6 +907,11 @@ export class SqlServerAdminRepository implements AdminRepository {
     if (filter?.status) {
       req.input("status", sql.VarChar(20), filter.status.toLowerCase());
       conditions.push("LOWER(b.Status) = @status");
+    }
+    if (filter?.instituteId) {
+      if (!/^[0-9]+$/.test(filter.instituteId)) return [];
+      req.input("instituteId", sql.BigInt, filter.instituteId);
+      conditions.push("c.InstituteId = @instituteId");
     }
 
     const result = await req.query(`${this.batchSelect(conditions.join(" AND "))} ORDER BY b.CreatedAt DESC`);
@@ -880,6 +936,7 @@ export class SqlServerAdminRepository implements AdminRepository {
     endDate?: string | undefined;
     capacity?: number | undefined;
     scheduleDescription?: string | undefined;
+    adminUserId?: string | undefined;
   }, audit?: StaffAudit): Promise<BatchRecord> {
     requireNumericIds({ course: input.courseId });
     const batchId = await this.inTeacherTransaction(async (tx) => {
@@ -891,28 +948,28 @@ export class SqlServerAdminRepository implements AdminRepository {
       if (course.recordset.length === 0) throw new RecordNotFoundError("course", input.courseId);
 
       const req = tx.request();
-      req.input("courseId", sql.BigInt, input.courseId);
-      req.input("code", sql.VarChar(40), input.batchCode);
-      req.input("name", sql.NVarChar(150), input.batchName);
-      req.input("start", sql.Date, input.startDate ? new Date(input.startDate) : null);
-      req.input("end", sql.Date, input.endDate ? new Date(input.endDate) : null);
-      req.input("capacity", sql.Int, input.capacity ?? null);
-      req.input("desc", sql.NVarChar(500), input.scheduleDescription ?? null);
+      const adminUserId = (input as any).adminUserId ?? (input as any).createdByUserId ?? audit?.actorUserId;
+      if (!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+        throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to create a batch", 401);
+      }
+      req.input("AdminUserId", sql.BigInt, Number(adminUserId));
+      req.input("CourseId", sql.BigInt, Number(input.courseId));
+      req.input("BatchCode", sql.VarChar(40), input.batchCode.trim());
+      req.input("BatchName", sql.NVarChar(300), input.batchName.trim());
+      req.input("Capacity", sql.Int, input.capacity ?? 40);
+      req.input("StartDate", sql.Date, input.startDate ? new Date(input.startDate) : null);
+      req.input("EndDate", sql.Date, input.endDate ? new Date(input.endDate) : null);
+      req.input("ScheduleDescription", sql.NVarChar(1000), input.scheduleDescription?.trim() ?? null);
+      req.input("TimeZoneId", sql.VarChar(100), (input as any).timeZoneId ?? "Asia/Kolkata");
 
       let newId: string;
       try {
-        const result = await req.query<{ BatchId: number | bigint }>(`
-          INSERT INTO dbo.NXA_Batches (
-            CourseId, BatchCode, BatchName, StartDate, EndDate, Capacity,
-            ScheduleDescription, Status, TimeZoneId, CreatedAt, UpdatedAt
-          )
-          OUTPUT inserted.BatchId
-          VALUES (
-            @courseId, @code, @name, @start, @end, @capacity,
-            @desc, 'upcoming', 'Asia/Kolkata', SYSUTCDATETIME(), SYSUTCDATETIME()
-          )
-        `);
-        newId = String(result.recordset[0]?.BatchId);
+        const envelope = await executeStoredProcedure<{ BatchId?: number | bigint; batchId?: number | bigint }>(
+          req,
+          "dbo.USP_NXA_Create_Batch",
+          { entity: "batch", field: "batchCode", value: input.batchCode },
+        );
+        newId = String(envelope.data?.BatchId ?? envelope.data?.batchId ?? (envelope.data as any)?.id ?? "");
       } catch (err) {
         if (isUniqueViolation(err)) throw new DuplicateRecordError("batch", "batchCode", input.batchCode);
         throw err;
@@ -1050,26 +1107,22 @@ export class SqlServerAdminRepository implements AdminRepository {
         throw new AdminRuleViolationError("TEACHER_INACTIVE", "Only active teacher accounts can be allocated");
       }
 
-      const ins = tx.request();
-      ins.input("batchId", sql.BigInt, input.batchId);
-      ins.input("courseId", sql.BigInt, input.courseId);
-      ins.input("teacherId", sql.BigInt, input.teacherUserId);
-      const result = await ins.query(`
-        IF EXISTS (
-          SELECT 1 FROM dbo.NXA_TeacherAllocations WITH (UPDLOCK, HOLDLOCK)
-          WHERE TeacherUserId = @teacherId AND BatchId = @batchId AND IsActive = 1
-        )
-          SELECT CAST(1 AS BIT) AS AlreadyAllocated
-        ELSE
-        BEGIN
-          INSERT INTO dbo.NXA_TeacherAllocations (TeacherUserId, CourseId, BatchId, IsActive, AllocatedAt)
-          VALUES (@teacherId, @courseId, @batchId, 1, SYSUTCDATETIME());
-          SELECT CAST(0 AS BIT) AS AlreadyAllocated;
-        END
-      `);
-      if (result.recordset[0]?.AlreadyAllocated) {
-        throw new DuplicateRecordError("allocation", "teacherUserId", input.teacherUserId);
+      const adminUserId = input.allocatedByUserId ?? audit?.actorUserId;
+      if (!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+        throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required for teacher allocation", 401);
       }
+
+      const ins = tx.request();
+      ins.input("AdminUserId", sql.BigInt, Number(adminUserId));
+      ins.input("TeacherUserId", sql.BigInt, Number(input.teacherUserId));
+      ins.input("CourseId", sql.BigInt, Number(input.courseId));
+      ins.input("BatchId", sql.BigInt, Number(input.batchId));
+
+      await executeStoredProcedure(ins, "dbo.USP_NXA_Assign_Teacher", {
+        entity: "allocation",
+        field: "teacherUserId",
+        value: input.teacherUserId,
+      });
 
       await writeStaffAudit(tx, audit, input.batchId);
       await tx.commit();
@@ -1255,6 +1308,7 @@ export class SqlServerAdminRepository implements AdminRepository {
     courseId?: string | undefined;
     batchId?: string | undefined;
     status?: string | undefined;
+    instituteId?: string | undefined;
   }): Promise<EnrollmentAdminRecord[]> {
     const pool = await this.getPool();
     const req = pool.request();
@@ -1275,6 +1329,11 @@ export class SqlServerAdminRepository implements AdminRepository {
     if (filter?.status) {
       req.input("status", sql.VarChar(25), filter.status.toUpperCase());
       conditions.push("UPPER(e.EnrollmentStatus) = @status");
+    }
+    if (filter?.instituteId) {
+      if (!/^[0-9]+$/.test(filter.instituteId)) return [];
+      req.input("instituteId", sql.BigInt, filter.instituteId);
+      conditions.push("c.InstituteId = @instituteId");
     }
 
     const result = await req.query(`${this.enrollmentSelect(conditions.join(" AND "))} ORDER BY e.CreatedAt DESC`);
@@ -2330,7 +2389,7 @@ export class SqlServerAdminRepository implements AdminRepository {
     };
   }
 
-  // Global Roles
+  // Global Roles & Permissions
   async findRoles(): Promise<GlobalRoleRecord[]> {
     const pool = await this.getPool();
     const result = await pool.request().query<{
@@ -2341,22 +2400,177 @@ export class SqlServerAdminRepository implements AdminRepository {
       IsSystemRole: boolean;
       IsActive: boolean;
       CreatedAt: Date;
+      PermissionCode: string | null;
+    }>(`
+      SELECT
+        r.RoleId, r.RoleCode, r.RoleName, r.Description, r.IsSystemRole, r.IsActive, r.CreatedAt,
+        p.PermissionCode
+      FROM dbo.NXA_Roles r
+      LEFT JOIN dbo.NXA_RolePermissions rp ON rp.RoleId = r.RoleId
+      LEFT JOIN dbo.NXA_Permissions p ON p.PermissionId = rp.PermissionId
+      ORDER BY r.RoleId ASC, p.PermissionCode ASC
+    `);
+
+    const roleMap = new Map<number, GlobalRoleRecord>();
+    for (const row of result.recordset) {
+      let role = roleMap.get(row.RoleId);
+      if (!role) {
+        role = {
+          id: String(row.RoleId),
+          roleCode: row.RoleCode,
+          roleName: row.RoleName,
+          description: row.Description ?? "",
+          isSystemRole: Boolean(row.IsSystemRole),
+          isActive: Boolean(row.IsActive),
+          permissions: [],
+          createdAt: row.CreatedAt.toISOString(),
+        };
+        roleMap.set(row.RoleId, role);
+      }
+      if (row.PermissionCode && !role.permissions.includes(row.PermissionCode)) {
+        role.permissions.push(row.PermissionCode);
+      }
+    }
+
+    return Array.from(roleMap.values());
+  }
+
+  async getUserPermissions(userId: EntityId): Promise<string[]> {
+    if (!/^[0-9]+$/.test(userId)) return [];
+    const pool = await this.getPool();
+    const req = pool.request();
+    req.input("userId", sql.BigInt, userId);
+
+    const result = await req.query<{ RoleCode: string; PermissionCode: string | null }>(`
+      SELECT r.RoleCode, p.PermissionCode
+      FROM dbo.NXA_UserRoles ur
+      JOIN dbo.NXA_Roles r ON ur.RoleId = r.RoleId
+      LEFT JOIN dbo.NXA_RolePermissions rp ON r.RoleId = rp.RoleId
+      LEFT JOIN dbo.NXA_Permissions p ON rp.PermissionId = p.PermissionId
+      WHERE ur.UserId = @userId
+        AND r.IsActive = 1
+        AND (ur.ExpiresAt IS NULL OR ur.ExpiresAt > SYSUTCDATETIME())
+    `);
+
+    const hasSuperAdmin = result.recordset.some(
+      (r) => r.RoleCode.toLowerCase() === "super_admin" || r.RoleCode.toLowerCase().includes("super"),
+    );
+    if (hasSuperAdmin) {
+      return [...ALL_PERMISSIONS];
+    }
+
+    const perms = new Set<string>();
+    for (const r of result.recordset) {
+      if (r.PermissionCode) {
+        perms.add(r.PermissionCode);
+      }
+    }
+    return Array.from(perms);
+  }
+
+  async getRolePermissions(roleId: EntityId): Promise<string[]> {
+    if (!/^[0-9]+$/.test(roleId)) return [];
+    const pool = await this.getPool();
+    const req = pool.request();
+    req.input("roleId", sql.Int, parseInt(roleId, 10));
+
+    const result = await req.query<{ PermissionCode: string }>(`
+      SELECT p.PermissionCode
+      FROM dbo.NXA_RolePermissions rp
+      JOIN dbo.NXA_Permissions p ON rp.PermissionId = p.PermissionId
+      WHERE rp.RoleId = @roleId
+      ORDER BY p.PermissionCode ASC
+    `);
+
+    return result.recordset.map((r) => r.PermissionCode);
+  }
+
+  async updateRolePermissions(
+    roleId: EntityId,
+    permissions: string[],
+    audit?: StaffAudit,
+  ): Promise<GlobalRoleRecord> {
+    if (!/^[0-9]+$/.test(roleId)) throw new RecordNotFoundError("role", roleId);
+    const pool = await this.getPool();
+
+    const roleReq = pool.request();
+    roleReq.input("roleId", sql.Int, parseInt(roleId, 10));
+    const roleRes = await roleReq.query<{
+      RoleId: number;
+      RoleCode: string;
+      RoleName: string;
+      Description: string | null;
+      IsSystemRole: boolean;
+      IsActive: boolean;
+      CreatedAt: Date;
     }>(`
       SELECT RoleId, RoleCode, RoleName, Description, IsSystemRole, IsActive, CreatedAt
       FROM dbo.NXA_Roles
-      ORDER BY RoleId ASC
+      WHERE RoleId = @roleId
     `);
+    const role = roleRes.recordset[0];
+    if (!role) throw new RecordNotFoundError("role", roleId);
 
-    return result.recordset.map((r) => ({
-      id: String(r.RoleId),
-      roleCode: r.RoleCode,
-      roleName: r.RoleName,
-      description: r.Description ?? "",
-      isSystemRole: Boolean(r.IsSystemRole),
-      isActive: Boolean(r.IsActive),
-      permissions: [],
-      createdAt: r.CreatedAt.toISOString(),
-    }));
+    if (role.RoleCode.toLowerCase() === "super_admin") {
+      throw new AdminRuleViolationError(
+        "SUPER_ADMIN_ROLE_IMMUTABLE",
+        "The Super Admin role permissions are system-defined and cannot be modified.",
+        422,
+      );
+    }
+
+    if (permissions.length > 0) {
+      const permCheck = await pool.request().query<{ PermissionId: number; PermissionCode: string }>(`
+        SELECT PermissionId, PermissionCode FROM dbo.NXA_Permissions
+      `);
+      const validMap = new Map<string, number>();
+      for (const p of permCheck.recordset) {
+        validMap.set(p.PermissionCode.toUpperCase(), p.PermissionId);
+      }
+
+      for (const p of permissions) {
+        if (!validMap.has(p.toUpperCase())) {
+          throw new AdminRuleViolationError("INVALID_PERMISSION", `Permission '${p}' does not exist in catalog.`, 422);
+        }
+      }
+    }
+
+    const tx = pool.transaction();
+    await tx.begin();
+    try {
+      const delReq = tx.request();
+      delReq.input("roleId", sql.Int, parseInt(roleId, 10));
+      await delReq.query(`DELETE FROM dbo.NXA_RolePermissions WHERE RoleId = @roleId`);
+
+      if (permissions.length > 0) {
+        for (const p of permissions) {
+          const insReq = tx.request();
+          insReq.input("roleId", sql.Int, parseInt(roleId, 10));
+          insReq.input("code", sql.VarChar(100), p.toUpperCase());
+          await insReq.query(`
+            INSERT INTO dbo.NXA_RolePermissions (RoleId, PermissionId, GrantedAt)
+            SELECT @roleId, PermissionId, SYSUTCDATETIME()
+            FROM dbo.NXA_Permissions
+            WHERE UPPER(PermissionCode) = @code
+          `);
+        }
+      }
+
+      await writeStaffAudit(tx, audit, roleId);
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // Ignored
+      }
+      throw err;
+    }
+
+    const roles = await this.findRoles();
+    const updated = roles.find((r) => r.id === roleId);
+    if (!updated) throw new RecordNotFoundError("role", roleId);
+    return updated;
   }
 
   async unlockUserAccount(userId: EntityId, audit?: StaffAudit): Promise<void> {
@@ -2385,7 +2599,7 @@ export class SqlServerAdminRepository implements AdminRepository {
     });
   }
 
-  async findTeachers(filter?: { search?: string | undefined; status?: string | undefined }): Promise<Teacher[]> {
+  async findTeachers(filter?: { search?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<Teacher[]> {
     const pool = await this.getPool();
     const req = pool.request();
     const conditions: string[] = ["u.DeletedAt IS NULL", hasRole("u", TEACHER_ROLE_CODES)];
@@ -2397,6 +2611,11 @@ export class SqlServerAdminRepository implements AdminRepository {
     if (filter?.search && filter.search.trim() !== "") {
       req.input("search", sql.NVarChar(150), `%${filter.search.trim()}%`);
       conditions.push("(u.FullName LIKE @search OR u.Email LIKE @search)");
+    }
+    if (filter?.instituteId) {
+      if (!/^[0-9]+$/.test(filter.instituteId)) return [];
+      req.input("instituteId", sql.BigInt, filter.instituteId);
+      conditions.push("tp.InstituteId = @instituteId");
     }
 
     const result = await req.query<{
@@ -2410,6 +2629,8 @@ export class SqlServerAdminRepository implements AdminRepository {
       ExperienceYears: number | null;
       Qualification: string | null;
       Bio: string | null;
+      InstituteId: number | bigint | null;
+      InstituteName: string | null;
       AssignedCourseIds: string | null;
       AssignedBatchIds: string | null;
     }>(`
@@ -2424,6 +2645,8 @@ export class SqlServerAdminRepository implements AdminRepository {
         tp.ExperienceYears,
         tp.Qualification,
         tp.Bio,
+        tp.InstituteId,
+        inst.InstituteName,
         (
           SELECT STRING_AGG(CAST(a.CourseId AS VARCHAR(30)), ',')
           FROM (SELECT DISTINCT ta.CourseId FROM dbo.NXA_TeacherAllocations ta
@@ -2436,6 +2659,7 @@ export class SqlServerAdminRepository implements AdminRepository {
         ) AS AssignedBatchIds
       FROM dbo.NXA_Users u
       LEFT JOIN dbo.NXA_TeacherProfiles tp ON tp.UserId = u.UserId
+      LEFT JOIN dbo.NXA_Institutes inst ON inst.InstituteId = tp.InstituteId
       WHERE ${conditions.join(" AND ")}
       ORDER BY u.CreatedAt DESC
     `);
@@ -2452,6 +2676,8 @@ export class SqlServerAdminRepository implements AdminRepository {
       experienceYears: Number(r.ExperienceYears ?? 0),
       bio: r.Bio ?? "",
       qualifications: r.Qualification ?? "",
+      ...(r.InstituteId !== undefined && r.InstituteId !== null ? { instituteId: String(r.InstituteId) } : {}),
+      ...(r.InstituteName ? { instituteName: r.InstituteName } : {}),
       // Derived from active allocations (approved decision), never stored.
       assignedCourseIds: r.AssignedCourseIds ? r.AssignedCourseIds.split(",") : [],
       assignedBatchIds: r.AssignedBatchIds ? r.AssignedBatchIds.split(",") : [],
@@ -2470,23 +2696,64 @@ export class SqlServerAdminRepository implements AdminRepository {
     experienceYears?: number | undefined;
     qualifications?: string | undefined;
     bio?: string | undefined;
+    instituteId?: EntityId | undefined;
   }, audit?: StaffAudit): Promise<Teacher> {
-    const userId = await this.insertStaffUser({ ...input, roleCode: "teacher" }, async (tx, newUserId) => {
-      const tpReq = tx.request();
-      tpReq.input("userId", sql.BigInt, newUserId);
-      tpReq.input("empCode", sql.VarChar(40), `TCH-${newUserId}`);
-      tpReq.input("spec", sql.NVarChar(200), input.specialization ?? null);
-      tpReq.input("exp", sql.Decimal(4, 1), input.experienceYears ?? 0);
-      tpReq.input("qual", sql.NVarChar(200), input.qualifications ?? null);
-      tpReq.input("bio", sql.NVarChar(sql.MAX), input.bio ?? null);
-      await tpReq.query(`
-        INSERT INTO dbo.NXA_TeacherProfiles (
-          UserId, EmployeeCode, Specialization, ExperienceYears, Qualification, Bio, IsActive, CreatedAt
-        )
-        VALUES (@userId, @empCode, @spec, @exp, @qual, @bio, 1, SYSUTCDATETIME())
-      `);
-      await writeStaffAudit(tx, audit, newUserId);
-    });
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    let userId: string;
+    try {
+      const createdByUserId = input.assignedByUserId ?? audit?.actorUserId;
+      if (!createdByUserId || !/^[0-9]+$/.test(String(createdByUserId))) {
+        throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to create a teacher", 401);
+      }
+      const instituteId = input.instituteId ?? (audit as any)?.instituteId ?? null;
+
+      const req = tx.request();
+      req.input("FullName", sql.NVarChar(300), input.name.trim());
+      req.input("Email", sql.NVarChar(508), input.email.trim());
+      req.input("CountryCode", sql.VarChar(8), (input as any).countryCode ?? DEFAULT_COUNTRY_CODE);
+      req.input("MobileNumber", sql.VarChar(20), input.mobile.trim());
+      req.input("PasswordHash", sql.NVarChar(1000), input.passwordHash);
+      req.input("CreatedByUserId", sql.BigInt, Number(createdByUserId));
+      req.input("InstituteId", sql.BigInt, instituteId ? Number(instituteId) : null);
+
+      const envelope = await executeStoredProcedure<{ userId?: number | bigint; UserId?: number | bigint }>(
+        req,
+        "dbo.USP_NXA_Create_Teacher",
+        { entity: "user", field: "email", value: input.email },
+      );
+
+      userId = String(envelope.data?.userId ?? envelope.data?.UserId ?? (envelope.data as any)?.id ?? "");
+
+      if (input.specialization || input.experienceYears || input.qualifications || input.bio) {
+        const upReq = tx.request();
+        upReq.input("userId", sql.BigInt, Number(userId));
+        upReq.input("spec", sql.NVarChar(200), input.specialization ?? null);
+        upReq.input("exp", sql.Decimal(4, 1), input.experienceYears ?? 0);
+        upReq.input("qual", sql.NVarChar(200), input.qualifications ?? null);
+        upReq.input("bio", sql.NVarChar(sql.MAX), input.bio ?? null);
+        await upReq.query(`
+          UPDATE dbo.NXA_TeacherProfiles
+          SET Specialization = @spec,
+              ExperienceYears = @exp,
+              Qualification = @qual,
+              Bio = @bio
+          WHERE UserId = @userId
+        `);
+      }
+
+      await writeStaffAudit(tx, audit, userId);
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
 
     const [created] = (await this.findTeachers()).filter((t) => t.id === userId);
     if (!created) throw new RecordNotFoundError("teacher", userId);
@@ -2649,5 +2916,515 @@ export class SqlServerAdminRepository implements AdminRepository {
       return true;
     });
     return { record: await this.findTeacherById(id), changed };
+  }
+
+  // Institute Management (Multi-Tenancy)
+
+  async findInstitutes(): Promise<InstituteRecord[]> {
+    const pool = await this.getPool();
+    const result = await pool.request().query<{
+      InstituteId: number | bigint;
+      InstituteCode: string;
+      InstituteName: string;
+      Email: string | null;
+      MobileNumber: string | null;
+      Address: string | null;
+      IsActive: boolean;
+      CreatedAt: Date;
+      UpdatedAt: Date | null;
+    }>(`
+      SELECT
+        InstituteId, InstituteCode, InstituteName, Email, MobileNumber, Address,
+        IsActive, CreatedAt, UpdatedAt
+      FROM dbo.NXA_Institutes
+      ORDER BY InstituteId ASC
+    `);
+
+    return result.recordset.map((r) => ({
+      id: String(r.InstituteId),
+      code: r.InstituteCode,
+      name: r.InstituteName,
+      ...(r.Email ? { email: r.Email } : {}),
+      ...(r.MobileNumber ? { mobileNumber: r.MobileNumber } : {}),
+      ...(r.Address ? { address: r.Address } : {}),
+      isActive: Boolean(r.IsActive),
+      createdAt: r.CreatedAt.toISOString(),
+      ...(r.UpdatedAt ? { updatedAt: r.UpdatedAt.toISOString() } : {}),
+    }));
+  }
+
+  async findInstituteById(id: EntityId): Promise<InstituteRecord | null> {
+    const pool = await this.getPool();
+    const req = pool.request();
+    if (/^[0-9]+$/.test(id)) {
+      req.input("id", sql.BigInt, id);
+      req.input("code", sql.VarChar(20), id);
+    } else {
+      req.input("id", sql.BigInt, -1);
+      req.input("code", sql.VarChar(20), id);
+    }
+
+    const result = await req.query<{
+      InstituteId: number | bigint;
+      InstituteCode: string;
+      InstituteName: string;
+      Email: string | null;
+      MobileNumber: string | null;
+      Address: string | null;
+      IsActive: boolean;
+      CreatedAt: Date;
+      UpdatedAt: Date | null;
+    }>(`
+      SELECT
+        InstituteId, InstituteCode, InstituteName, Email, MobileNumber, Address,
+        IsActive, CreatedAt, UpdatedAt
+      FROM dbo.NXA_Institutes
+      WHERE InstituteId = @id OR InstituteCode = @code
+    `);
+
+    const r = result.recordset[0];
+    if (!r) return null;
+    return {
+      id: String(r.InstituteId),
+      code: r.InstituteCode,
+      name: r.InstituteName,
+      ...(r.Email ? { email: r.Email } : {}),
+      ...(r.MobileNumber ? { mobileNumber: r.MobileNumber } : {}),
+      ...(r.Address ? { address: r.Address } : {}),
+      isActive: Boolean(r.IsActive),
+      createdAt: r.CreatedAt.toISOString(),
+      ...(r.UpdatedAt ? { updatedAt: r.UpdatedAt.toISOString() } : {}),
+    };
+  }
+
+  async createInstitute(data: CreateInstituteInput, actorUserId: EntityId): Promise<InstituteRecord> {
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      const code = data.code.trim().toUpperCase();
+      const name = data.name.trim();
+
+      const dupReq = tx.request();
+      dupReq.input("code", sql.VarChar(20), code);
+      const dup = await dupReq.query<{ cnt: number }>(`
+        SELECT COUNT(1) AS cnt FROM dbo.NXA_Institutes WHERE UPPER(InstituteCode) = @code
+      `);
+      if (dup.recordset[0]?.cnt && dup.recordset[0].cnt > 0) {
+        throw new DuplicateRecordError("institute", "code", code);
+      }
+
+      const insReq = tx.request();
+      insReq.input("code", sql.VarChar(20), code);
+      insReq.input("name", sql.NVarChar(200), name);
+      insReq.input("email", sql.VarChar(255), data.email?.trim() || null);
+      insReq.input("mobile", sql.VarChar(20), data.mobileNumber?.trim() || null);
+      insReq.input("address", sql.NVarChar(sql.MAX), data.address?.trim() || null);
+
+      const insRes = await insReq.query<{ InstituteId: number | bigint }>(`
+        INSERT INTO dbo.NXA_Institutes (
+          InstituteCode, InstituteName, Email, MobileNumber, Address, IsActive, CreatedAt
+        )
+        OUTPUT inserted.InstituteId
+        VALUES (@code, @name, @email, @mobile, @address, 1, SYSUTCDATETIME())
+      `);
+
+      const instituteId = String(insRes.recordset[0]?.InstituteId);
+
+      await writeAuditLog(tx.request(), {
+        actorUserId,
+        actionType: "CREATE_INSTITUTE",
+        moduleCode: "INSTITUTE_MGMT",
+        entityName: "Institute",
+        entityId: instituteId,
+        newValues: JSON.stringify({ code, name, isActive: true }),
+      });
+
+      await tx.commit();
+
+      const created = await this.findInstituteById(instituteId);
+      if (!created) throw new RecordNotFoundError("institute", instituteId);
+      return created;
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      if (isUniqueViolation(err)) {
+        throw new DuplicateRecordError("institute", "code", data.code);
+      }
+      throw err;
+    }
+  }
+
+  async updateInstitute(id: EntityId, data: UpdateInstituteInput, actorUserId: EntityId): Promise<InstituteRecord> {
+    requireNumericIds({ institute: id });
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      const existing = await this.findInstituteById(id);
+      if (!existing) throw new RecordNotFoundError("institute", id);
+
+      const fields: string[] = ["UpdatedAt = SYSUTCDATETIME()"];
+      const req = tx.request();
+      req.input("id", sql.BigInt, id);
+
+      if (data.name !== undefined) {
+        req.input("name", sql.NVarChar(200), data.name.trim());
+        fields.push("InstituteName = @name");
+      }
+      if (data.email !== undefined) {
+        req.input("email", sql.VarChar(255), data.email.trim() || null);
+        fields.push("Email = @email");
+      }
+      if (data.mobileNumber !== undefined) {
+        req.input("mobile", sql.VarChar(20), data.mobileNumber.trim() || null);
+        fields.push("MobileNumber = @mobile");
+      }
+      if (data.address !== undefined) {
+        req.input("address", sql.NVarChar(sql.MAX), data.address.trim() || null);
+        fields.push("Address = @address");
+      }
+
+      await req.query(`
+        UPDATE dbo.NXA_Institutes
+        SET ${fields.join(", ")}
+        WHERE InstituteId = @id
+      `);
+
+      await writeAuditLog(tx.request(), {
+        actorUserId,
+        actionType: "UPDATE_INSTITUTE",
+        moduleCode: "INSTITUTE_MGMT",
+        entityName: "Institute",
+        entityId: id,
+        oldValues: JSON.stringify(existing),
+        newValues: JSON.stringify(data),
+      });
+
+      await tx.commit();
+
+      const updated = await this.findInstituteById(id);
+      if (!updated) throw new RecordNotFoundError("institute", id);
+      return updated;
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      throw err;
+    }
+  }
+
+  async setInstituteStatus(id: EntityId, isActive: boolean, actorUserId: EntityId): Promise<InstituteRecord> {
+    requireNumericIds({ institute: id });
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      const existing = await this.findInstituteById(id);
+      if (!existing) throw new RecordNotFoundError("institute", id);
+
+      const req = tx.request();
+      req.input("id", sql.BigInt, id);
+      req.input("isActive", sql.Bit, isActive ? 1 : 0);
+
+      await req.query(`
+        UPDATE dbo.NXA_Institutes
+        SET IsActive = @isActive, UpdatedAt = SYSUTCDATETIME()
+        WHERE InstituteId = @id
+      `);
+
+      await writeAuditLog(tx.request(), {
+        actorUserId,
+        actionType: isActive ? "ACTIVATE_INSTITUTE" : "DEACTIVATE_INSTITUTE",
+        moduleCode: "INSTITUTE_MGMT",
+        entityName: "Institute",
+        entityId: id,
+        newValues: JSON.stringify({ isActive }),
+      });
+
+      await tx.commit();
+
+      const updated = await this.findInstituteById(id);
+      if (!updated) throw new RecordNotFoundError("institute", id);
+      return updated;
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      throw err;
+    }
+  }
+
+  async getSuperAdminProfile(userId: EntityId): Promise<SuperAdminAccountProfile | null> {
+    try {
+      const pool = await this.getPool();
+      const req = pool.request();
+      const isNumeric = /^[0-9]+$/.test(userId);
+      req.input("idParam", sql.NVarChar(100), userId);
+
+      const query = `
+        SELECT TOP 1
+          u.UserId,
+          u.PublicUserId,
+          u.FullName,
+          u.Email,
+          u.MobileNumber,
+          u.CreatedAt,
+          u.UpdatedAt,
+          r.RoleCode,
+          ap.EmployeeCode,
+          ap.AdminLevel
+        FROM dbo.NXA_Users u
+        INNER JOIN dbo.NXA_UserRoles ur ON ur.UserId = u.UserId
+        INNER JOIN dbo.NXA_Roles r ON r.RoleId = ur.RoleId
+        LEFT JOIN dbo.NXA_AdminProfiles ap ON ap.UserId = u.UserId
+        WHERE (
+          ${isNumeric ? "u.UserId = CAST(@idParam AS BIGINT)" : "CAST(u.PublicUserId AS NVARCHAR(100)) = @idParam"}
+        )
+        AND LOWER(r.RoleCode) = 'super_admin'
+        AND u.DeletedAt IS NULL
+      `;
+
+      const result = await req.query<{
+        UserId: number | bigint;
+        PublicUserId: string;
+        FullName: string;
+        Email: string | null;
+        MobileNumber: string | null;
+        CreatedAt: Date;
+        UpdatedAt: Date | null;
+        RoleCode: string;
+        EmployeeCode: string | null;
+        AdminLevel: string | null;
+      }>(query);
+
+      const row = result.recordset[0];
+      if (!row) return null;
+
+      return {
+        id: String(row.UserId),
+        publicUserId: String(row.PublicUserId),
+        name: row.FullName,
+        email: row.Email || "",
+        mobile: row.MobileNumber || "",
+        employeeCode: row.EmployeeCode || "SUPER-001",
+        role: "super_admin",
+        adminLevel: "super_admin",
+        createdAt: row.CreatedAt.toISOString(),
+        ...(row.UpdatedAt ? { updatedAt: row.UpdatedAt.toISOString() } : {}),
+      };
+    } catch (err) {
+      logger.error("getSuperAdminProfile failed", { userId, err });
+      return null;
+    }
+  }
+
+  async updateSuperAdminProfile(
+    userId: EntityId,
+    input: UpdateSuperAdminProfileInput,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      if (input.mobile !== undefined && input.mobile.trim() !== "" && input.mobile.trim() !== existing.mobile) {
+        const digits = input.mobile.replace(/[^0-9]/g, "");
+        const normalizedMobile = `+91${digits}`;
+        const dupReq = tx.request();
+        dupReq.input("userId", sql.BigInt, existing.id);
+        dupReq.input("normalizedMobile", sql.VarChar(25), normalizedMobile);
+        const dup = await dupReq.query(`
+          SELECT TOP 1 1 AS x FROM dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)
+          WHERE NormalizedMobile = @normalizedMobile AND UserId <> @userId
+        `);
+        if (dup.recordset.length > 0) throw new DuplicateRecordError("user", "mobile", input.mobile);
+      }
+
+      const req = tx.request();
+      req.input("userId", sql.BigInt, existing.id);
+      req.input("name", sql.NVarChar(150), (input.name ?? existing.name).trim());
+      const mobile = (input.mobile ?? existing.mobile).trim();
+      req.input("mobile", sql.VarChar(20), mobile);
+      req.input("normalizedMobile", sql.VarChar(25), `+91${mobile.replace(/[^0-9]/g, "")}`);
+      req.input("empCode", sql.VarChar(40), (input.employeeCode ?? existing.employeeCode).trim());
+
+      await req.query(`
+        UPDATE dbo.NXA_Users
+        SET FullName = @name, MobileNumber = @mobile, NormalizedMobile = @normalizedMobile,
+            UpdatedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId;
+
+        UPDATE dbo.NXA_AdminProfiles
+        SET EmployeeCode = @empCode, UpdatedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId;
+      `);
+
+      await writeStaffAudit(tx, audit, existing.id);
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      throw err;
+    }
+
+    const updated = await this.getSuperAdminProfile(userId);
+    if (!updated) throw new RecordNotFoundError("super_admin", userId);
+    return updated;
+  }
+
+  async updateSuperAdminEmail(
+    userId: EntityId,
+    newEmail: string,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      const dupReq = tx.request();
+      dupReq.input("userId", sql.BigInt, existing.id);
+      dupReq.input("normEmail", sql.NVarChar(254), normalizedEmail);
+      const dup = await dupReq.query(`
+        SELECT TOP 1 1 AS x FROM dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)
+        WHERE NormalizedEmail = @normEmail AND UserId <> @userId
+      `);
+      if (dup.recordset.length > 0) throw new DuplicateRecordError("user", "email", newEmail);
+
+      const req = tx.request();
+      req.input("userId", sql.BigInt, existing.id);
+      req.input("email", sql.NVarChar(254), newEmail.trim());
+      req.input("normEmail", sql.NVarChar(254), normalizedEmail);
+
+      await req.query(`
+        UPDATE dbo.NXA_Users
+        SET Email = @email, NormalizedEmail = @normEmail, EmailVerified = 1, UpdatedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId;
+      `);
+
+      await writeStaffAudit(tx, audit, existing.id);
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      throw err;
+    }
+
+    const updated = await this.getSuperAdminProfile(userId);
+    if (!updated) throw new RecordNotFoundError("super_admin", userId);
+    return updated;
+  }
+
+  async transferSuperAdminOwnership(
+    userId: EntityId,
+    input: TransferSuperAdminOwnershipInput,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    const normalizedNewEmail = input.newOwnerEmail.trim().toLowerCase();
+    const digits = input.newOwnerMobile.replace(/[^0-9]/g, "");
+    const normalizedNewMobile = `+91${digits}`;
+
+    const pool = await this.getPool();
+    const tx = pool.transaction();
+    await tx.begin();
+
+    try {
+      const dupReq = tx.request();
+      dupReq.input("userId", sql.BigInt, existing.id);
+      dupReq.input("normEmail", sql.NVarChar(254), normalizedNewEmail);
+      dupReq.input("normMobile", sql.VarChar(25), normalizedNewMobile);
+      const dup = await dupReq.query<{ NormalizedEmail: string | null; NormalizedMobile: string | null }>(`
+        SELECT TOP 1 NormalizedEmail, NormalizedMobile
+        FROM dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)
+        WHERE (NormalizedEmail = @normEmail OR NormalizedMobile = @normMobile)
+          AND UserId <> @userId
+      `);
+      if (dup.recordset.length > 0) {
+        const found = dup.recordset[0]!;
+        if ((found.NormalizedEmail ?? "").toLowerCase() === normalizedNewEmail) {
+          throw new DuplicateRecordError("user", "email", input.newOwnerEmail);
+        }
+        throw new DuplicateRecordError("user", "mobile", input.newOwnerMobile);
+      }
+
+      const empCode = (input.newOwnerEmployeeCode || existing.employeeCode).trim();
+      const uReq = tx.request();
+      uReq.input("userId", sql.BigInt, existing.id);
+      uReq.input("name", sql.NVarChar(150), input.newOwnerName.trim());
+      uReq.input("email", sql.NVarChar(254), input.newOwnerEmail.trim());
+      uReq.input("normEmail", sql.NVarChar(254), normalizedNewEmail);
+      uReq.input("mobile", sql.VarChar(20), input.newOwnerMobile.trim());
+      uReq.input("normMobile", sql.VarChar(25), normalizedNewMobile);
+      uReq.input("pwHash", sql.NVarChar(500), input.newPasswordHash);
+      uReq.input("empCode", sql.VarChar(40), empCode);
+
+      await uReq.query(`
+        UPDATE dbo.NXA_Users
+        SET FullName = @name,
+            Email = @email,
+            NormalizedEmail = @normEmail,
+            MobileNumber = @mobile,
+            NormalizedMobile = @normMobile,
+            PasswordHash = @pwHash,
+            EmailVerified = 1,
+            FailedLoginAttempts = 0,
+            IsLocked = 0,
+            UpdatedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId;
+
+        UPDATE dbo.NXA_AdminProfiles
+        SET EmployeeCode = @empCode,
+            AdminLevel = 'super_admin',
+            InstituteId = NULL,
+            UpdatedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId;
+
+        UPDATE dbo.NXA_UserSessions
+        SET RevokedAt = SYSUTCDATETIME()
+        WHERE UserId = @userId AND RevokedAt IS NULL;
+      `);
+
+      await writeStaffAudit(tx, audit, existing.id);
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // preserve original error
+      }
+      throw err;
+    }
+
+    const updated = await this.getSuperAdminProfile(userId);
+    if (!updated) throw new RecordNotFoundError("super_admin", userId);
+    return updated;
   }
 }

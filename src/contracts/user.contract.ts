@@ -81,6 +81,8 @@ export interface AuthenticatedPrincipal {
    * authorization denies everything else. Absent for other roles.
    */
   studentAccess?: "limited" | "approved";
+  /** Institute tenancy identifier for institute-scoped staff (Admins, Teachers, Students). */
+  instituteId?: string | undefined;
 }
 
 /**

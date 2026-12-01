@@ -301,7 +301,7 @@ describe("POST /api/v1/auth/login (development-only)", () => {
       );
     });
 
-    it("200 for a verified student awaiting approval - limited access (CL-001 decision 1)", async () => {
+    it("403 ACCOUNT_PENDING_APPROVAL for a verified student awaiting approval (BR-002)", async () => {
       await seedStudent({
         email: "await@test.local",
         mobile: "9000000011",
@@ -310,9 +310,15 @@ describe("POST /api/v1/auth/login (development-only)", () => {
 
       const res = await login("await@test.local");
 
-      assert.equal(res.status, 200);
+      assert.equal(res.status, 403);
       const body = await json(res);
+      assert.equal(body["error"], "ACCOUNT_PENDING_APPROVAL");
+      assert.equal(
+        body["message"],
+        "Your email is verified and your registration is awaiting administrator approval.",
+      );
       assert.equal(body["verificationTicket"], undefined, "nothing to verify, so no ticket");
+      assert.equal(body["data"], undefined, "no token or session data returned");
     });
 
     it("403 ACCOUNT_PENDING for a rejected registration", async () => {
@@ -510,10 +516,23 @@ describe("POST /api/v1/auth/login (development-only)", () => {
       assert.equal(data["isEmailVerified"], true);
       assert.equal(data["accountState"], "pending_approval");
 
-      // 4. Signing in again now succeeds with LIMITED access while approval
-      //    is pending (CL-001 decision 1).
+      // 4. Signing in again after email verification is refused with 403 ACCOUNT_PENDING_APPROVAL (BR-002)
       const again = await login("resume@test.local");
-      assert.equal(again.status, 200);
+      assert.equal(again.status, 403);
+      const againBody = await json(again);
+      assert.equal(againBody["error"], "ACCOUNT_PENDING_APPROVAL");
+
+      // 5. After Admin approval, login succeeds with 200
+      const user = await h.users.findByEmail("resume@test.local");
+      assert.ok(user);
+      await h.students.recordApprovalDecision(user.id, {
+        status: "approved",
+        decidedByUserId: "admin-1",
+        decidedAt: new Date().toISOString(),
+      });
+
+      const approvedLogin = await login("resume@test.local");
+      assert.equal(approvedLogin.status, 200);
     });
 
     it("a ticket for one student cannot verify another", async () => {

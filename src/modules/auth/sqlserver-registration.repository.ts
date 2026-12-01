@@ -12,6 +12,7 @@ import {
   RepositoryError,
 } from "../../repositories/repository.errors";
 import { getSqlServerPool } from "../../db/sqlserver.pool";
+import { executeStoredProcedure } from "../../db/sqlserver-sp";
 import { logger } from "../../utils/logger";
 
 const LOOSE_EMAIL = /^.+@.+\..+$/;
@@ -110,110 +111,20 @@ export class SqlServerStudentRegistrationRepository
       );
     }
 
-    const normalizedEmail = email.toLowerCase();
-    const normalizedMobile = `${this.countryCode}${mobile}`;
-
     const pool = await this.getPool();
-    const tx = this.transactionFactory ? this.transactionFactory(pool) : new sql.Transaction(pool);
-    await tx.begin();
+    let tx: sql.Transaction | undefined;
+    if (this.transactionFactory) {
+      tx = this.transactionFactory(pool);
+      await tx.begin();
+    }
 
-    const createReq = (): sql.Request =>
-      typeof (tx as { request?: () => sql.Request }).request === "function"
-        ? (tx as { request: () => sql.Request }).request()
-        : new sql.Request(tx);
+    const req = tx
+      ? (typeof (tx as { request?: () => sql.Request }).request === "function"
+          ? (tx as { request: () => sql.Request }).request()
+          : new sql.Request(tx))
+      : pool.request();
 
     try {
-      // 3. Pre-check uniqueness inside transaction with lock protection
-      const checkReq = createReq();
-      checkReq.input("normalizedEmail", sql.NVarChar(254), normalizedEmail);
-      checkReq.input("normalizedMobile", sql.VarChar(25), normalizedMobile);
-
-      const existing = await checkReq.query<{
-        NormalizedEmail: string | null;
-        NormalizedMobile: string | null;
-      }>(`
-        SELECT TOP 1 NormalizedEmail, NormalizedMobile
-        FROM dbo.NXA_Users WITH (UPDLOCK, HOLDLOCK)
-        WHERE NormalizedEmail = @normalizedEmail OR NormalizedMobile = @normalizedMobile
-      `);
-
-      if (existing.recordset.length > 0) {
-        const found = existing.recordset[0];
-        if (
-          found &&
-          found.NormalizedEmail &&
-          found.NormalizedEmail.toLowerCase() === normalizedEmail
-        ) {
-          throw new DuplicateRecordError("user", "email", email);
-        }
-        if (found && found.NormalizedMobile === normalizedMobile) {
-          throw new DuplicateRecordError("user", "mobile", mobile);
-        }
-        throw new DuplicateRecordError("user", "record", email);
-      }
-
-      // 4. Parameterized Insert into dbo.NXA_Users
-      const userReq = createReq();
-      userReq.input("fullName", sql.NVarChar(150), name);
-      userReq.input("email", sql.NVarChar(254), email);
-      userReq.input("normalizedEmail", sql.NVarChar(254), normalizedEmail);
-      userReq.input("countryCode", sql.VarChar(8), this.countryCode);
-      userReq.input("mobileNumber", sql.VarChar(20), mobile);
-      userReq.input("normalizedMobile", sql.VarChar(25), normalizedMobile);
-      userReq.input("passwordHash", sql.NVarChar(500), passwordHash);
-
-      const userInsert = await userReq.query<{
-        UserId: number | bigint | string;
-        PublicUserId: string;
-      }>(`
-        INSERT INTO dbo.NXA_Users (
-          FullName,
-          Email,
-          NormalizedEmail,
-          CountryCode,
-          MobileNumber,
-          NormalizedMobile,
-          PasswordHash,
-          AccountStatus,
-          EmailVerified,
-          MobileVerified,
-          TwoFactorEnabled,
-          IsLocked,
-          FailedLoginAttempts,
-          CreatedAt
-        )
-        OUTPUT inserted.UserId, inserted.PublicUserId
-        VALUES (
-          @fullName,
-          @email,
-          @normalizedEmail,
-          @countryCode,
-          @mobileNumber,
-          @normalizedMobile,
-          @passwordHash,
-          'pending',
-          0,
-          0,
-          0,
-          0,
-          0,
-          SYSUTCDATETIME()
-        )
-      `);
-
-      const userRow = userInsert.recordset[0];
-      const userId = userRow?.UserId;
-      const publicUserId = userRow?.PublicUserId;
-
-      if (userId === undefined || userId === null) {
-        throw new SqlRepositoryError(
-          "user",
-          "insert",
-          new Error("NXA_Users insert did not return UserId"),
-        );
-      }
-
-      // 5. Parse admissions profile values
       const p = input.profile;
       const [degreePart, ...branchParts] = (p.degreeBranch || "").trim().split(" ");
       const degree = (degreePart || p.degreeBranch || "").slice(0, 100);
@@ -223,95 +134,57 @@ export class SqlServerStudentRegistrationRepository
         ? new Date(p.dateOfBirth)
         : null;
 
-      // 6. Parameterized Insert into dbo.NXA_StudentProfiles
-      const profileReq = createReq();
-      profileReq.input("userId", sql.BigInt, userId);
-      profileReq.input("collegeName", sql.NVarChar(200), (p.collegeName || "").slice(0, 200));
-      profileReq.input("degree", sql.NVarChar(100), degree || null);
-      profileReq.input("branch", sql.NVarChar(100), branch || null);
-      profileReq.input("passingYear", sql.SmallInt, Number.isNaN(passingYear) ? null : passingYear);
-      profileReq.input("dateOfBirth", sql.Date, dob);
-      profileReq.input("gender", sql.VarChar(30), p.gender || null);
-      profileReq.input("addressLine1", sql.NVarChar(250), (p.fullAddress || "").slice(0, 250));
-      profileReq.input("guardianCountryCode", sql.VarChar(8), p.guardianContact ? this.countryCode : null);
-      profileReq.input("guardianMobile", sql.VarChar(20), p.guardianContact ? p.guardianContact.slice(0, 20) : null);
-      profileReq.input("resumeObjectKey", sql.NVarChar(500), p.resumeFileName ? p.resumeFileName.slice(0, 500) : null);
-      profileReq.input("linkedInUrl", sql.NVarChar(500), p.linkedInUrl ? p.linkedInUrl.slice(0, 500) : null);
-      profileReq.input("githubUrl", sql.NVarChar(500), p.githubUrl ? p.githubUrl.slice(0, 500) : null);
+      req.input("FullName", sql.NVarChar(300), name);
+      req.input("Email", sql.NVarChar(508), email);
+      req.input("CountryCode", sql.VarChar(8), this.countryCode ?? "+91");
+      req.input("MobileNumber", sql.VarChar(20), mobile);
+      req.input("PasswordHash", sql.NVarChar(1000), passwordHash);
+      req.input("CollegeName", sql.NVarChar(400), (p.collegeName || "").slice(0, 400) || null);
+      req.input("Degree", sql.NVarChar(200), (degree || "").slice(0, 200) || null);
+      req.input("Branch", sql.NVarChar(200), (branch || "").slice(0, 200) || null);
+      req.input("PassingYear", sql.SmallInt, Number.isNaN(passingYear) ? null : passingYear);
+      req.input("InterestedCourseId", sql.BigInt, p.courseInterestedIn && /^[0-9]+$/.test(p.courseInterestedIn) ? Number(p.courseInterestedIn) : null);
+      req.input("DateOfBirth", sql.Date, dob);
+      req.input("Gender", sql.VarChar(30), p.gender || null);
+      req.input("AddressLine1", sql.NVarChar(500), (p.fullAddress || "").slice(0, 500) || null);
+      req.input("AddressLine2", sql.NVarChar(500), null);
+      req.input("City", sql.NVarChar(200), null);
+      req.input("State", sql.NVarChar(200), null);
+      req.input("Country", sql.NVarChar(200), null);
+      req.input("PostalCode", sql.VarChar(20), null);
+      req.input("ResumeObjectKey", sql.NVarChar(1000), p.resumeFileName ? p.resumeFileName.slice(0, 1000) : null);
+      req.input("LinkedInUrl", sql.NVarChar(1000), p.linkedInUrl ? p.linkedInUrl.slice(0, 1000) : null);
+      req.input("GitHubUrl", sql.NVarChar(1000), p.githubUrl ? p.githubUrl.slice(0, 1000) : null);
+      req.input("GuardianName", sql.NVarChar(300), null);
+      req.input("GuardianCountryCode", sql.VarChar(8), p.guardianContact ? (this.countryCode ?? "+91") : null);
+      req.input("GuardianMobile", sql.VarChar(20), p.guardianContact ? p.guardianContact.slice(0, 20) : null);
+      req.input("InstituteId", sql.BigInt, (input as any).instituteId ? Number((input as any).instituteId) : (p as any).instituteId ? Number((p as any).instituteId) : null);
 
-      const profileInsert = await profileReq.query<{
-        StudentProfileId: number | bigint | string;
-      }>(`
-        INSERT INTO dbo.NXA_StudentProfiles (
-          UserId,
-          CollegeName,
-          Degree,
-          Branch,
-          PassingYear,
-          DateOfBirth,
-          Gender,
-          AddressLine1,
-          GuardianCountryCode,
-          GuardianMobile,
-          ResumeObjectKey,
-          LinkedInUrl,
-          GitHubUrl,
-          ApprovalStatus,
-          CreatedAt
-        )
-        OUTPUT inserted.StudentProfileId
-        VALUES (
-          @userId,
-          @collegeName,
-          @degree,
-          @branch,
-          @passingYear,
-          @dateOfBirth,
-          @gender,
-          @addressLine1,
-          @guardianCountryCode,
-          @guardianMobile,
-          @resumeObjectKey,
-          @linkedInUrl,
-          @githubUrl,
-          'pending',
-          SYSUTCDATETIME()
-        )
-      `);
+      const envelope = await executeStoredProcedure<{
+        userId?: number | bigint | string;
+        UserId?: number | bigint | string;
+        publicUserId?: string;
+        PublicUserId?: string;
+        studentProfileId?: number | bigint | string;
+        StudentProfileId?: number | bigint | string;
+      }>(req, "dbo.USP_NXA_Register_Student", {
+        entity: "user",
+        field: "email",
+        value: email,
+      });
 
-      const studentProfileId = profileInsert.recordset[0]?.StudentProfileId;
-
-      // 7. Look up active Student role from dbo.NXA_Roles
-      const roleReq = createReq();
-      roleReq.input("roleCode", sql.VarChar(40), "student");
-      const roleLookup = await roleReq.query<{ RoleId: number }>(`
-        SELECT RoleId FROM dbo.NXA_Roles WHERE RoleCode = @roleCode AND IsActive = 1
-      `);
-
-      if (roleLookup.recordset.length === 0 || !roleLookup.recordset[0]) {
-        throw new SqlRepositoryError(
-          "role",
-          "lookup",
-          new Error("Active Student role ('student') is not configured in dbo.NXA_Roles. Registration aborted and rolled back."),
-        );
+      if (tx) {
+        await tx.commit();
       }
 
-      const studentRoleId = roleLookup.recordset[0].RoleId;
-      const assignRoleReq = createReq();
-      assignRoleReq.input("userId", sql.BigInt, userId);
-      assignRoleReq.input("roleId", sql.Int, studentRoleId);
-      await assignRoleReq.query(`
-        INSERT INTO dbo.NXA_UserRoles (UserId, RoleId, AssignedAt)
-        VALUES (@userId, @roleId, SYSUTCDATETIME())
-      `);
-
-      await tx.commit();
-
-      const referenceId = publicUserId ? String(publicUserId) : randomUUID();
+      const d = envelope.data;
+      const userId = d?.userId ?? d?.UserId;
+      const publicUserId = d?.publicUserId ?? d?.PublicUserId ?? randomUUID();
+      const studentProfileId = d?.studentProfileId ?? d?.StudentProfileId ?? `profile-${String(userId)}`;
 
       return {
         userId: String(userId),
-        studentProfileId: String(studentProfileId ?? `profile-${String(userId)}`),
+        studentProfileId: String(studentProfileId),
         email,
         countryCode: this.countryCode,
         mobileNumber: mobile,
@@ -319,15 +192,17 @@ export class SqlServerStudentRegistrationRepository
         adminApprovalStatus: "pending",
         isEmailVerified: false,
         isMobileVerified: false,
-        referenceId,
+        referenceId: String(publicUserId),
       };
     } catch (err: unknown) {
-      try {
-        await tx.rollback();
-      } catch (rollbackErr) {
-        logger.warn("Transaction rollback skipped or already handled", {
-          error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
-        });
+      if (tx) {
+        try {
+          await tx.rollback();
+        } catch (rollbackErr) {
+          logger.warn("Transaction rollback skipped or already handled", {
+            error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+          });
+        }
       }
 
       if (

@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 
+import { ApiError } from "../../utils/api-error";
 import { HttpStatus } from "../../utils/http-status";
 import { sendPaginated, sendSuccess } from "../../utils/send";
 import type { CourseAudit } from "./course.repository";
@@ -67,9 +68,13 @@ export const createCourseController = (service: CourseService) => {
 
   async create(req: Request, res: Response): Promise<void> {
     const actorUserId = req.principal?.id;
+    if (!actorUserId) {
+      throw ApiError.unauthorized("Authentication required", "UNAUTHENTICATED");
+    }
+    const instituteId = req.principal?.role === "admin" ? req.principal.instituteId : (req.body as any)?.instituteId ?? null;
     const course = await service.createCourse(
-      req.body as CreateCourseBody,
-      actorUserId ? ({ courseCode }) => ({ actorUserId, actionType: "CREATE_COURSE", details: `Created course ${courseCode}` }) : undefined,
+      { ...(req.body as CreateCourseBody), ...(instituteId ? { instituteId } : {}) },
+      ({ courseCode }) => ({ actorUserId, actionType: "CREATE_COURSE", details: `Created course ${courseCode}` }),
     );
     // 201 + Location, per api-contracts section 3.11.
     res.location(`${req.baseUrl}/manage/${encodeURIComponent(course.id)}`);

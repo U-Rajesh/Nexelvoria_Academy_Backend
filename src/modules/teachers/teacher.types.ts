@@ -14,6 +14,8 @@ export interface Teacher extends User {
   experienceYears: number;
   bio: string;
   qualifications: string;
+  instituteId?: string | undefined;
+  instituteName?: string | undefined;
 
   /**
    * Courses and batches allocated to this teacher.

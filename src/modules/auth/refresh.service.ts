@@ -506,6 +506,7 @@ export const createRefreshService = (deps: RefreshServiceDeps): RefreshService =
           // value, and never the role captured when the session began.
           role: finalGate.user.role,
           sessionId: rotated.sessionId,
+          instituteId: finalGate.user.instituteId,
         });
 
         logger.info("refresh succeeded", {

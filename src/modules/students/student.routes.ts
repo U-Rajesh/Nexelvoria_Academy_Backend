@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from "express";
 
-import { requireAdmin, requireStudent, requireStudentAllowingLimited } from "../../middleware/authorize.middleware";
+import { requireAdmin, requirePermission, requireStudent, requireStudentAllowingLimited } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { validate } from "../../middleware/validate.middleware";
 import { createStudentController, type StudentAdminEffects } from "./student.controller";
 import { createStudentService, type StudentServiceDeps } from "./student.service";
@@ -96,11 +97,12 @@ export const createStudentRoutes = (options: StudentRoutesOptions): Router => {
     controller.updateMe,
   );
 
-  router.get("/", ...guards, validate({ query: studentListQuerySchema }), controller.list);
+  router.get("/", ...guards, requirePermission(PERMISSIONS.STUDENT_VIEW), validate({ query: studentListQuerySchema }), controller.list);
 
   router.get(
     "/:studentId",
     ...guards,
+    requirePermission(PERMISSIONS.STUDENT_VIEW),
     validate({ params: studentIdParamsSchema }),
     controller.getById,
   );
@@ -108,6 +110,7 @@ export const createStudentRoutes = (options: StudentRoutesOptions): Router => {
   router.patch(
     "/:studentId/status",
     ...guards,
+    requirePermission(PERMISSIONS.STUDENT_STATUS_UPDATE),
     validate({ params: studentIdParamsSchema, body: studentStatusBodySchema }),
     controller.setStatus,
   );
@@ -121,6 +124,7 @@ export const createStudentRoutes = (options: StudentRoutesOptions): Router => {
   router.post(
     "/:studentId/approve",
     ...guards,
+    requirePermission(PERMISSIONS.STUDENT_APPROVE),
     validate({ params: studentIdParamsSchema, body: studentApproveBodySchema }),
     controller.approve,
   );
@@ -128,6 +132,7 @@ export const createStudentRoutes = (options: StudentRoutesOptions): Router => {
   router.post(
     "/:studentId/reject",
     ...guards,
+    requirePermission(PERMISSIONS.STUDENT_REJECT),
     validate({ params: studentIdParamsSchema, body: studentRejectBodySchema }),
     controller.reject,
   );

@@ -5,7 +5,6 @@ import jwt from "jsonwebtoken";
 
 import { createApp } from "../src/app";
 import { env } from "../src/config/env";
-import { createProductionContainer } from "../src/container/container";
 import type { UserRole } from "../src/contracts/user.contract";
 import {
   createAuthenticate,
@@ -404,14 +403,14 @@ describe("session-aware authentication", () => {
 
   describe("fail-closed when the session store is unavailable", () => {
     it("returns 503 when no session adapter is registered", async () => {
-      // The real production container registers nothing, so resolving throws.
-      const production = createProductionContainer();
       const { token } = await login("admin");
 
       const { status, body } = await call(
         withToken(token),
         requireAuth,
-        () => production.repositories.sessions,
+        () => {
+          throw new Error("RepositoryNotConfiguredError: sessions");
+        },
       );
 
       assert.equal(status, 503, "must deny, never bypass session validation");

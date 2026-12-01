@@ -9,7 +9,9 @@ import {
   UnsupportedFieldsError,
 } from "../../repositories/repository.errors";
 import { getSqlServerPool } from "../../db/sqlserver.pool";
+import { executeStoredProcedure } from "../../db/sqlserver-sp";
 import { writeAuditLog } from "../admin/sqlserver-admin.repository";
+import { AdminRuleViolationError } from "../admin/admin.repository";
 import type { CourseAudit, CourseAuditFor, CourseRepository } from "./course.repository";
 import {
   PrerequisiteRuleError,
@@ -470,44 +472,31 @@ export class SqlServerCourseRepository implements CourseRepository {
     let id = "";
     try {
       const req = tx.request();
-      req.input("code", sql.VarChar(40), code);
-      req.input("name", sql.NVarChar(200), input.title.trim());
-      req.input("level", sql.VarChar(30), input.level ?? "Beginner");
-      req.input("shortDesc", sql.NVarChar(1000), input.shortDescription ?? "");
-      req.input("desc", sql.NVarChar(sql.MAX), input.longDescription ?? "");
-      req.input("price", sql.Decimal(12, 2), input.feeINR ?? 0);
-      req.input("durationVal", sql.Int, input.durationWeeks ?? 12);
-      req.input("status", sql.VarChar(20), "DRAFT");
+      const resolvedAudit = typeof audit === "function" ? audit({ courseCode: code }) : audit;
+      const adminUserId = (input as any).adminUserId ?? (input as any).createdByUserId ?? resolvedAudit?.actorUserId;
+      if (!adminUserId || !/^[0-9]+$/.test(String(adminUserId))) {
+        throw new AdminRuleViolationError("ADMIN_IDENTITY_REQUIRED", "Authenticated administrator identity is required to create a course", 401);
+      }
+      const instituteId = (input as any).instituteId ?? (audit as any)?.instituteId ?? null;
+      req.input("AdminUserId", sql.BigInt, Number(adminUserId));
+      req.input("CourseCode", sql.VarChar(40), code);
+      req.input("CourseName", sql.NVarChar(400), input.title.trim());
+      req.input("CourseLevel", sql.VarChar(30), input.level ?? "Beginner");
+      req.input("Description", sql.NVarChar(sql.MAX), input.longDescription ?? "");
+      req.input("ShortDescription", sql.NVarChar(2000), input.shortDescription ?? "");
+      req.input("DurationValue", sql.Int, input.durationWeeks ?? 12);
+      req.input("DurationUnit", sql.VarChar(20), "WEEKS");
+      req.input("ListPrice", sql.Decimal(18, 2), input.feeINR ?? 0);
+      req.input("CurrencyCode", sql.Char(3), "INR");
+      req.input("InstituteId", sql.BigInt, instituteId ? Number(instituteId) : null);
 
       try {
-        const result = await req.query<{ CourseId: number | bigint }>(`
-          INSERT INTO dbo.NXA_Courses (
-            CourseCode,
-            CourseName,
-            CourseLevel,
-            ShortDescription,
-            Description,
-            ListPrice,
-            DurationValue,
-            DurationUnit,
-            Status,
-            CreatedAt
-          )
-          OUTPUT inserted.CourseId
-          VALUES (
-            @code,
-            @name,
-            @level,
-            @shortDesc,
-            @desc,
-            @price,
-            @durationVal,
-            'WEEKS',
-            @status,
-            SYSUTCDATETIME()
-          )
-        `);
-        id = String(result.recordset[0]?.CourseId);
+        const envelope = await executeStoredProcedure<{ CourseId?: number | bigint; courseId?: number | bigint }>(
+          req,
+          "dbo.USP_NXA_Create_Course",
+          { entity: "course", field: "courseCode", value: code },
+        );
+        id = String(envelope.data?.CourseId ?? envelope.data?.courseId ?? (envelope.data as any)?.id ?? "");
       } catch (err: unknown) {
         throw duplicate(err);
       }
