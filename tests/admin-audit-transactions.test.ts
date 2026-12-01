@@ -32,7 +32,7 @@ const makePool = (handler: (q: string) => unknown, opts: { failAudit?: boolean }
   const state = { tx: [] as Executed[], pool: [] as Executed[], begins: 0, commits: 0, rollbacks: 0 };
   class Req {
     inputs: Record<string, unknown> = {};
-    constructor(private readonly where: "tx" | "pool") {}
+    constructor(private readonly where: "tx" | "pool") { }
     input(name: string, typeOrValue: unknown, value?: unknown): this {
       this.inputs[name] = value !== undefined ? value : typeOrValue;
       return this;
@@ -45,6 +45,9 @@ const makePool = (handler: (q: string) => unknown, opts: { failAudit?: boolean }
       }
       const r = (handler(q) ?? {}) as { recordset?: unknown[]; rowsAffected?: number[] };
       return { recordset: r.recordset ?? [], rowsAffected: r.rowsAffected ?? [1] };
+    }
+    async execute(proc: string) {
+      return this.query(`EXEC ${proc}`);
     }
   }
   const pool = {
@@ -99,8 +102,8 @@ const batchRow = {
 const staffCreateHandler = (q: string) => {
   if (q.includes("WITH (UPDLOCK, HOLDLOCK)")) return { recordset: [] };
   if (q.includes("FROM dbo.NXA_Roles WHERE")) return { recordset: [{ RoleId: 2 }] };
-  if (q.includes("INSERT INTO dbo.NXA_Users")) return { recordset: [{ UserId: 201 }] };
-  if (q.includes("INSERT INTO")) return { recordset: [] };
+  if (q.includes("INSERT INTO dbo.NXA_Users") || q.includes("USP_NXA_Create_Teacher")) return { recordset: [{ UserId: 201 }] };
+  if (q.includes("INSERT INTO") || q.includes("UPDATE dbo.NXA_TeacherProfiles")) return { recordset: [] };
   return { recordset: [{ ...adminRow, Specialization: "Python", ExperienceYears: 4 }] };
 };
 const adminHandler = (q: string) => {
@@ -108,11 +111,11 @@ const adminHandler = (q: string) => {
   return { recordset: [adminRow] };
 };
 const batchHandler = (q: string) => {
-  if (q.includes("INSERT INTO dbo.NXA_Batches")) return { recordset: [{ BatchId: 101 }] };
+  if (q.includes("INSERT INTO dbo.NXA_Batches") || q.includes("USP_NXA_Create_Batch")) return { recordset: [{ BatchId: 101 }] };
   return { recordset: [batchRow] };
 };
 const allocationHandler = (q: string) => {
-  if (q.includes("AlreadyAllocated")) return { recordset: [{ AlreadyAllocated: false }] };
+  if (q.includes("AlreadyAllocated") || q.includes("USP_NXA_Assign_Teacher")) return { recordset: [{ AlreadyAllocated: false }] };
   if (q.includes("FROM dbo.NXA_Batches WITH (UPDLOCK)")) return { recordset: [{ CourseId: 5, Status: "ongoing" }] };
   if (q.includes("SELECT u.AccountStatus")) return { recordset: [{ AccountStatus: "active" }] };
   return { recordset: [] };
@@ -165,7 +168,7 @@ const OPS: Op[] = [
   {
     name: "createBatch",
     handler: batchHandler,
-    mutation: /INSERT INTO dbo\.NXA_Batches/,
+    mutation: /INSERT INTO dbo\.NXA_Batches|USP_NXA_Create_Batch/,
     entityId: "101",
     entry: audit("CREATE_BATCH", "BATCH_MGMT", "Batch", "Created batch BAT-PY-01"),
     run: (r, a) => r.createBatch({ courseId: "5", batchCode: "BAT-PY-01", batchName: "Python Full Stack Spring 2026" }, a),
@@ -189,7 +192,7 @@ const OPS: Op[] = [
   {
     name: "allocateTeacher",
     handler: allocationHandler,
-    mutation: /INSERT INTO dbo\.NXA_TeacherAllocations/,
+    mutation: /INSERT INTO dbo\.NXA_TeacherAllocations|USP_NXA_Assign_Teacher/,
     entityId: "101",
     entry: audit("ALLOCATE_TEACHER", "TEACHER_ALLOC", "TeacherAllocation", "Allocated teacher 301 to course 5, batch 101"),
     run: (r, a) => r.allocateTeacher({ batchId: "101", courseId: "5", teacherUserId: "301", allocatedByUserId: ACTOR }, a),
@@ -213,7 +216,7 @@ const OPS: Op[] = [
   {
     name: "createTeacherUser",
     handler: staffCreateHandler,
-    mutation: /INSERT INTO dbo\.NXA_TeacherProfiles/,
+    mutation: /INSERT INTO dbo\.NXA_TeacherProfiles|USP_NXA_Create_Teacher/,
     entityId: "201",
     entry: audit("CREATE_TEACHER", "TEACHER_MGMT", "Teacher", "Created faculty priya.nair@nexelvoria.edu.in"),
     run: (r, a) =>
@@ -258,9 +261,18 @@ describe("SEC audit: change and audit share one SQL transaction (mock pool)", ()
 
   it("is unchanged for callers that pass no audit entry (no audit row)", async () => {
     const { repo, state } = makePool(batchHandler);
-    await repo.createBatch({ courseId: "5", batchCode: "BAT-PY-01", batchName: "Python" });
+    await repo.createBatch({ courseId: "5", batchCode: "BAT-PY-01", batchName: "Python", adminUserId: ACTOR });
     assert.equal(auditsIn(state.tx).length, 0);
     assert.equal(state.commits, 1);
+  });
+
+  it("fails closed when administrator identity is missing", async () => {
+    const { repo, state } = makePool(batchHandler);
+    await assert.rejects(
+      repo.createBatch({ courseId: "5", batchCode: "BAT-PY-01", batchName: "Python" }),
+      (err: any) => err.code === "ADMIN_IDENTITY_REQUIRED" && err.status === 401,
+    );
+    assert.equal(state.commits, 0);
   });
 
   // ---------------------------------------------------------------- no-ops
@@ -372,7 +384,7 @@ describe("SEC audit: Admin / Super Admin routes (in-memory fake)", () => {
     harness = createTestHarness();
     for (const [key, u] of Object.entries(USERS)) {
       const session = await harness.sessions.create({ userId: u.id, refreshTokenHash: Buffer.alloc(64, 7).toString("hex"), ipAddress: "127.0.0.1", expiresAt: new Date(Date.now() + 3600000).toISOString() });
-      tokens[key] = issueAccessToken({ userId: u.id, role: u.role, sessionId: session.sessionId }).token;
+      tokens[key] = issueAccessToken({ userId: u.id, role: u.role, sessionId: session.sessionId, ...(u.role === "admin" ? { instituteId: "1" } : {}) }).token;
     }
     const authenticate = createAuthenticate({ studentAccess: null, sessions: () => harness.sessions });
     server = await startServer(createApp({ container: harness.container, authenticate }));
@@ -382,7 +394,7 @@ describe("SEC audit: Admin / Super Admin routes (in-memory fake)", () => {
     await server.close();
   });
 
-  const newAdmin = { name: "Asha Rao", email: "Asha.Rao@nexelvoria.edu.in", mobile: "9876500001", department: "Admissions" };
+  const newAdmin = { name: "Asha Rao", email: "Asha.Rao@nexelvoria.edu.in", mobile: "9876500001", department: "Admissions", instituteId: "1" };
 
   it("Admin account create / update / status / password reset: audited with the Super Admin as actor", async () => {
     const created = await server.post("/api/v1/super-admin/admins", newAdmin, auth("super"));

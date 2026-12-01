@@ -17,6 +17,7 @@ import { createAcademicsRoutes } from "../modules/academics/academics.routes";
 import { createFinanceRoutes } from "../modules/finance/finance.routes";
 import { createReportsRoutes } from "../modules/reports/reports.routes";
 import { createMaintenanceGuard } from "../middleware/maintenance.middleware";
+import { setDefaultUserPermissionsResolver } from "../middleware/authorize.middleware";
 import { createAccountRoutes } from "../modules/auth/account.routes";
 import { createAccountService } from "../modules/auth/account.service";
 import { createSessionService } from "../modules/auth/session.service";
@@ -106,6 +107,10 @@ export const createApiV1Router = (
                   MAX_FAILED_LOGIN_ATTEMPTS,
                 )
             : MAX_FAILED_LOGIN_ATTEMPTS,
+          supportsInstituteTenancy: () =>
+            container.has("admin")
+              ? container.repositories.admin.supportsInstituteTenancy ?? false
+              : false,
         })
       : undefined;
 
@@ -328,6 +333,9 @@ export const createApiV1Router = (
   }
 
   if (container.has("admin")) {
+    if (container.repositories.admin.getUserPermissions) {
+      setDefaultUserPermissionsResolver((userId) => container.repositories.admin.getUserPermissions!(userId));
+    }
     // Lazily resolved: suspension and password reset revoke live sessions.
     const adminSessions = container.has("sessions")
       ? { sessions: () => container.repositories.sessions }
@@ -353,6 +361,9 @@ export const createApiV1Router = (
           return container.repositories.admin;
         },
         ...adminSessions,
+        ...(container.has("credentials") ? { credentials: () => container.repositories.credentials } : {}),
+        ...(container.has("users") ? { users: () => container.repositories.users } : {}),
+        ...(otpService !== undefined ? { otp: otpService } : {}),
         ...(maintenance ? { onSettingsChanged: maintenance.invalidate } : {}),
         testMailer: resolveTestMailer(),
         ...(effectiveAuth === undefined ? {} : { authenticate: effectiveAuth }),
@@ -410,6 +421,14 @@ export const createApiV1Router = (
         },
         // D1 / D2: the minimum attendance in force (floor applied by the routes).
         ...(container.has("admin") ? { minimumAttendance: async () => (await container.repositories.admin.getInstituteSettings()).minAttendancePercentage } : {}),
+        ...(container.has("admin")
+          ? {
+              getBatchInstitute: async (batchId: string) => {
+                const b = await container.repositories.admin.findBatchById(batchId);
+                return (b as any)?.instituteId ?? null;
+              },
+            }
+          : {}),
         ...(effectiveAuth === undefined ? {} : { authenticate: effectiveAuth }),
       }),
     );

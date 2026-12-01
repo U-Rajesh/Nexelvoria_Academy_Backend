@@ -37,7 +37,7 @@ const makePool = (handler: (q: string, inputs: Record<string, unknown>) => unkno
   const state = { tx: [] as Executed[], pool: [] as Executed[], begins: 0, commits: 0, rollbacks: 0 };
   class Req {
     inputs: Record<string, unknown> = {};
-    constructor(private readonly where: "tx" | "pool") {}
+    constructor(private readonly where: "tx" | "pool") { }
     input(name: string, typeOrValue: unknown, value?: unknown): this {
       this.inputs[name] = value !== undefined ? value : typeOrValue;
       return this;
@@ -172,7 +172,7 @@ const OPS: Op[] = [
   {
     name: "course create",
     handler: courseHandler,
-    mutation: /INSERT INTO dbo\.NXA_Courses/,
+    mutation: /INSERT INTO dbo\.NXA_Courses|USP_NXA_Create_Course/,
     entityId: "10",
     module: "COURSE_MGMT",
     entity: "Course",
@@ -251,7 +251,7 @@ const OPS: Op[] = [
   {
     name: "student status",
     handler: studentHandler,
-    mutation: /SET AccountStatus = @status/,
+    mutation: /SET AccountStatus = @status|USP_NXA_Update_Student_Status/,
     entityId: "201",
     module: "STUDENT_MGMT",
     entity: "Student",
@@ -267,7 +267,7 @@ const OPS: Op[] = [
   {
     name: "student approval",
     handler: studentHandler,
-    mutation: /UPDATE dbo\.NXA_StudentProfiles/,
+    mutation: /UPDATE dbo\.NXA_StudentProfiles|USP_NXA_Admin_Approve_Student/,
     entityId: "201",
     module: "STUDENT_MGMT",
     entity: "Student",
@@ -283,7 +283,7 @@ const OPS: Op[] = [
   {
     name: "student rejection",
     handler: studentHandler,
-    mutation: /UPDATE dbo\.NXA_StudentProfiles/,
+    mutation: /UPDATE dbo\.NXA_StudentProfiles|USP_NXA_Admin_Approve_Student/,
     entityId: "201",
     module: "STUDENT_MGMT",
     entity: "Student",
@@ -371,6 +371,21 @@ describe("SEC audit: course and student changes share one SQL transaction with t
     const sameStudent = makePool(noRow(/SET AccountStatus = @status/, studentHandler, [{ UserId: 201 }]));
     await new SqlServerStudentRepository(sameStudent.pool).setStatus("201", "active", studentAudit("X", "{}"));
     assert.equal(auditsIn(sameStudent.state.tx).length, 0, "same student status: no audit");
+  });
+
+  it("fails closed when administrator identity is missing", async () => {
+    const { pool, state } = makePool(studentHandler);
+    await assert.rejects(
+      new SqlServerStudentRepository(pool).setStatus("201", "suspended"),
+      (err: any) => err.code === "ADMIN_IDENTITY_REQUIRED" && err.status === 401,
+    );
+    assert.equal(state.commits, 0);
+
+    await assert.rejects(
+      new SqlServerCourseRepository(pool).create({ slug: "ml", title: "ML", shortDescription: "s", longDescription: "l", durationWeeks: 1, feeINR: 1, level: "Beginner" }),
+      (err: any) => err.code === "ADMIN_IDENTITY_REQUIRED" && err.status === 401,
+    );
+    assert.equal(state.commits, 0);
   });
 
   // ---------------------------------------------------------------- business failures
@@ -489,7 +504,7 @@ describe("SEC audit: course and student routes (in-memory fakes)", () => {
     harness = createTestHarness();
     for (const [key, u] of Object.entries(USERS)) {
       const session = await harness.sessions.create({ userId: u.id, refreshTokenHash: Buffer.alloc(64, 7).toString("hex"), ipAddress: "127.0.0.1", expiresAt: new Date(Date.now() + 3600000).toISOString() });
-      tokens[key] = issueAccessToken({ userId: u.id, role: u.role, sessionId: session.sessionId }).token;
+      tokens[key] = issueAccessToken({ userId: u.id, role: u.role, sessionId: session.sessionId, ...(u.role === "admin" ? { instituteId: "1" } : {}) }).token;
     }
     const authenticate = createAuthenticate({ studentAccess: null, sessions: () => harness.sessions });
     server = await startServer(createApp({ container: harness.container, authenticate }));

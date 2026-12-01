@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
-import { requireRoles } from "../../middleware/authorize.middleware";
+import { requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { ADMIN_ROLES } from "../../contracts/user.contract";
 import { RecordNotFoundError } from "../../repositories/repository.errors";
 import { ApiError } from "../../utils/api-error";
@@ -41,6 +42,8 @@ export interface AcademicsRoutesOptions {
   minimumAttendance?: () => Promise<number | undefined>;
   academics: AcademicsRepository;
   authenticate?: RequestHandler;
+  /** Task 3: Resolve batch's assigned institute for cross-institute tenancy validation */
+  getBatchInstitute?: (batchId: string) => Promise<string | null | undefined>;
 }
 
 const ENTITY_LABEL: Record<string, string> = {
@@ -85,18 +88,35 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   const guards = options.authenticate ? [options.authenticate, requireRoles(ADMIN_ROLES)] : [requireRoles(ADMIN_ROLES)];
   router.use(...guards);
 
+  const assertBatchBelongsToAdminInstitute = async (req: Request, batchId: string | undefined): Promise<void> => {
+    if (!batchId || req.principal?.role !== "admin" || !req.principal.instituteId || !options.getBatchInstitute) {
+      return;
+    }
+    const batchInstituteId = await options.getBatchInstitute(batchId);
+    if (batchInstituteId && String(batchInstituteId) !== String(req.principal.instituteId)) {
+      throw ApiError.forbidden(
+        "Cross-institute operations are forbidden for institute-scoped administrators.",
+        "CROSS_INSTITUTE_FORBIDDEN",
+      );
+    }
+  };
+
   // ---- class schedules
   router.get(
     "/class-sessions",
+    requirePermission(PERMISSIONS.ATTENDANCE_VIEW),
     handle(async (req, res) => {
       const q = listSessionsQuerySchema.parse(req.query);
+      if (q.batchId) await assertBatchBelongsToAdminInstitute(req, q.batchId);
       sendSuccess(res, { data: await repo().listClassSessions(defined(q)) });
     }),
   );
   router.post(
     "/class-sessions",
+    requirePermission(PERMISSIONS.ATTENDANCE_MARK),
     handle(async (req, res) => {
       const body = createSessionSchema.parse(req.body);
+      await assertBatchBelongsToAdminInstitute(req, body.batchId);
       const session = await repo().createClassSession(
         { batchId: body.batchId, teacherUserId: body.teacherUserId, sessionTitle: body.sessionTitle, startsAt: body.startsAt, endsAt: body.endsAt, ...defined({ meetingUrl: body.meetingUrl }) },
         actorId(req),
@@ -106,6 +126,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.patch(
     "/class-sessions/:id",
+    requirePermission(PERMISSIONS.ATTENDANCE_UPDATE),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       const body = updateSessionSchema.parse(req.body);
@@ -116,6 +137,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   // ---- attendance
   router.get(
     "/class-sessions/:id/attendance",
+    requirePermission(PERMISSIONS.ATTENDANCE_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().getSessionAttendance(id) });
@@ -123,6 +145,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.put(
     "/class-sessions/:id/attendance",
+    requirePermission(PERMISSIONS.ATTENDANCE_MARK),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       const body = markAttendanceSchema.parse(req.body);
@@ -132,6 +155,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.get(
     "/class-sessions/:id/attendance/history",
+    requirePermission(PERMISSIONS.ATTENDANCE_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().getAttendanceChanges(id) });
@@ -139,8 +163,10 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.get(
     "/attendance/summary",
+    requirePermission(PERMISSIONS.ATTENDANCE_VIEW),
     handle(async (req, res) => {
       const { batchId } = summaryQuerySchema.parse(req.query);
+      await assertBatchBelongsToAdminInstitute(req, batchId);
       const saved = options.minimumAttendance ? await options.minimumAttendance() : undefined;
       const minimum = effectiveThreshold(saved, BR011_MIN_ATTENDANCE_PERCENT);
       sendSuccess(res, { data: withAttendanceFigures(await repo().getAttendanceSummary(batchId), minimum) });
@@ -150,12 +176,16 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   // ---- assignments
   router.get(
     "/assignments",
+    requirePermission(PERMISSIONS.ASSIGNMENT_VIEW),
     handle(async (req, res) => {
-      sendSuccess(res, { data: await repo().listAssignments(defined(assessmentListQuerySchema.parse(req.query))) });
+      const q = defined(assessmentListQuerySchema.parse(req.query));
+      if (q.batchId) await assertBatchBelongsToAdminInstitute(req, q.batchId);
+      sendSuccess(res, { data: await repo().listAssignments(q) });
     }),
   );
   router.get(
     "/assignments/:id/submissions",
+    requirePermission(PERMISSIONS.ASSIGNMENT_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().listSubmissions(id) });
@@ -164,6 +194,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   // ASM-012: every evaluation version (history is append-only).
   router.get(
     "/assignment-submissions/:id/evaluations",
+    requirePermission(PERMISSIONS.ASSIGNMENT_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().listEvaluations(id) });
@@ -171,6 +202,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.post(
     "/assignment-submissions/:id/evaluations",
+    requirePermission(PERMISSIONS.ASSIGNMENT_EVALUATE),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       const body = evaluateSubmissionSchema.parse(req.body);
@@ -182,12 +214,16 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   // ---- tests
   router.get(
     "/tests",
+    requirePermission(PERMISSIONS.TEST_VIEW),
     handle(async (req, res) => {
-      sendSuccess(res, { data: await repo().listTests(defined(assessmentListQuerySchema.parse(req.query))) });
+      const q = defined(assessmentListQuerySchema.parse(req.query));
+      if (q.batchId) await assertBatchBelongsToAdminInstitute(req, q.batchId);
+      sendSuccess(res, { data: await repo().listTests(q) });
     }),
   );
   router.get(
     "/tests/:id/attempts",
+    requirePermission(PERMISSIONS.TEST_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().listTestAttempts(id) });
@@ -195,6 +231,7 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.get(
     "/tests/:id/retake-authorizations",
+    requirePermission(PERMISSIONS.TEST_VIEW),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
       sendSuccess(res, { data: await repo().listRetakeAuthorizations(id) });
@@ -202,9 +239,10 @@ export function createAcademicsRoutes(options: AcademicsRoutesOptions): Router {
   );
   router.post(
     "/tests/:id/retake-authorizations",
+    requirePermission(PERMISSIONS.TEST_RETAKE_AUTHORIZE),
     handle(async (req, res) => {
       const { id } = idParamsSchema.parse(req.params);
-      const body = authorizeRetakeSchema.parse(req.body);
+      const body =  authorizeRetakeSchema.parse(req.body);
       const result = await repo().authorizeRetake(id, body, actorId(req));
       sendSuccess(res, { status: HttpStatus.CREATED, data: result, message: "Retake authorized." });
     }),

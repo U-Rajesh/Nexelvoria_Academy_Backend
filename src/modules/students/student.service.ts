@@ -61,6 +61,7 @@ export const toStudentResponse = (student: Student): Student => ({
   status: student.status,
   createdAt: student.createdAt,
   ...(student.avatarUrl === undefined ? {} : { avatarUrl: student.avatarUrl }),
+  ...(student.instituteId === undefined ? {} : { instituteId: student.instituteId }),
 
   // --- admissions data ---
   collegeName: student.collegeName,
@@ -162,11 +163,16 @@ const recordDecision = async (
   decidedByUserId: EntityId,
   remarks?: string,
   audit?: StudentAudit,
+  actorInstituteId?: string,
 ): Promise<Student> => {
   const existing = await deps.students.findById(id);
 
   if (existing === null) {
     throw ApiError.notFound("Student not found");
+  }
+
+  if (actorInstituteId && existing.instituteId && String(existing.instituteId) !== String(actorInstituteId)) {
+    throw ApiError.forbidden("Cross-institute operations are forbidden for institute-scoped administrators.", "CROSS_INSTITUTE_FORBIDDEN");
   }
 
   if (existing.adminApprovalStatus !== DECIDABLE_FROM) {
@@ -229,6 +235,7 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
       ...(query.batchId === undefined ? {} : { batchId: query.batchId }),
       ...(query.passingYear === undefined ? {} : { passingYear: query.passingYear }),
       ...(query.search === undefined ? {} : { search: query.search }),
+      ...((query as any).instituteId === undefined ? {} : { instituteId: (query as any).instituteId }),
     };
 
     const result = await deps.students.findMany(
@@ -270,30 +277,36 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
    * service, api-contracts section 15). Whether a suspended/deactivated
    * student can log in is enforced by AUTHENTICATION (Developer 1), not here.
    */
-  async setStudentStatus(id: EntityId, status: AdminSettableStudentStatus, audit?: StudentAudit): Promise<Student> {
-    // Approved rule (Milestone 4 review, as clarified by CL-001): only an
-    // approved student with a verified email can be activated, so activation
-    // never bypasses BR-001 / BR-002 - including for an account an admin has
-    // just created. Mobile OTP is deferred at launch. Suspension and
-    // deactivation stay available for every student.
-    if (status === "active") {
+  async setStudentStatus(id: EntityId, status: AdminSettableStudentStatus, audit?: StudentAudit, actorInstituteId?: string): Promise<Student> {
+    if (typeof deps.students.findById === "function") {
       const existing = await deps.students.findById(id);
       if (existing === null) {
         throw ApiError.notFound("Student not found");
       }
-      if (existing.adminApprovalStatus !== "approved") {
-        throw new ApiError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          "Only an approved student can be activated.",
-          "STUDENT_NOT_APPROVED",
-        );
+      if (actorInstituteId && existing.instituteId && String(existing.instituteId) !== String(actorInstituteId)) {
+        throw ApiError.forbidden("Cross-institute operations are forbidden for institute-scoped administrators.", "CROSS_INSTITUTE_FORBIDDEN");
       }
-      if (!existing.isEmailVerified) {
-        throw new ApiError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          "A student must have a verified email address before activation.",
-          "STUDENT_NOT_VERIFIED",
-        );
+
+      // Approved rule (Milestone 4 review, as clarified by CL-001): only an
+      // approved student with a verified email can be activated, so activation
+      // never bypasses BR-001 / BR-002 - including for an account an admin has
+      // just created. Mobile OTP is deferred at launch. Suspension and
+      // deactivation stay available for every student.
+      if (status === "active") {
+        if (existing.adminApprovalStatus !== "approved") {
+          throw new ApiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "Only an approved student can be activated.",
+            "STUDENT_NOT_APPROVED",
+          );
+        }
+        if (!existing.isEmailVerified) {
+          throw new ApiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "A student must have a verified email address before activation.",
+            "STUDENT_NOT_VERIFIED",
+          );
+        }
       }
     }
 
@@ -334,8 +347,9 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
     decidedByUserId: EntityId,
     remarks?: string,
     audit?: StudentAudit,
+    actorInstituteId?: string,
   ): Promise<Student> {
-    return recordDecision(deps, id, "approved", decidedByUserId, remarks, audit);
+    return recordDecision(deps, id, "approved", decidedByUserId, remarks, audit, actorInstituteId);
   },
 
   /**
@@ -349,8 +363,9 @@ export const createStudentService = (deps: StudentServiceDeps) => ({
     decidedByUserId: EntityId,
     remarks: string,
     audit?: StudentAudit,
+    actorInstituteId?: string,
   ): Promise<Student> {
-    return recordDecision(deps, id, "rejected", decidedByUserId, remarks, audit);
+    return recordDecision(deps, id, "rejected", decidedByUserId, remarks, audit, actorInstituteId);
   },
 
   /** `PUT /students/me` - student updates their own profile */

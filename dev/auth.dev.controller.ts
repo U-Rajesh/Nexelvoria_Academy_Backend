@@ -534,6 +534,13 @@ const toLoginApiError = (
         "ACCOUNT_DEACTIVATED",
       );
 
+    case "institute_tenancy_unavailable":
+      return new ApiError(
+        HttpStatus.FORBIDDEN,
+        "Normal Admin sign-in is disabled: mandatory institute assignment and tenancy isolation are not provisioned in the system.",
+        "INSTITUTE_ACCESS_RESTRICTED",
+      );
+
     case "authentication_unavailable":
       return ApiError.serviceUnavailable(
         "Sign-in is temporarily unavailable. Please try again shortly.",

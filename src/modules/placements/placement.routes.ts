@@ -4,7 +4,8 @@ import { PlacementService } from "./placement.service";
 import type { PlacementRepository } from "./placement.repository";
 import type { EnrollmentRepository } from "../enrollments/enrollment.repository";
 import type { UserRepository } from "../users/user.repository";
-import { requireAuth, requireRoles } from "../../middleware/authorize.middleware";
+import { requireAuth, requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { ADMIN_ROLES } from "../../contracts/user.contract";
 
 export interface PlacementRoutesOptions {
@@ -32,7 +33,7 @@ export function createPlacementRoutes(options: PlacementRoutesOptions): Router {
   router.patch("/companies/:id", ...adminGuards, controller.updateCompany);
   router.patch("/companies/:id/status", ...adminGuards, controller.setCompanyStatus);
   // Employer feedback (PLC-012)
-  router.get("/feedback", ...adminGuards, controller.getFeedback);
+  router.get("/feedback", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getFeedback);
   router.post("/companies/:id/feedback", ...adminGuards, controller.createFeedback);
 
   // Jobs (PLC-002)
@@ -40,36 +41,36 @@ export function createPlacementRoutes(options: PlacementRoutesOptions): Router {
   router.get("/jobs", controller.getJobs);
   router.get("/jobs/:jobId", controller.getJobById);
   // Admin: every job, including drafts and closed ones.
-  router.get("/admin/jobs", ...adminGuards, controller.getAdminJobs);
-  router.get("/admin/jobs/:jobId", ...adminGuards, controller.getAdminJobById);
+  router.get("/admin/jobs", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getAdminJobs);
+  router.get("/admin/jobs/:jobId", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getAdminJobById);
   router.post("/jobs", ...adminGuards, controller.createJob);
   router.patch("/jobs/:jobId", ...adminGuards, controller.updateJob);
   router.patch("/jobs/:jobId/status", ...adminGuards, controller.updateJobStatus);
   // PLC-003 read-only: the criterion vocabulary is not approved.
-  router.get("/jobs/:jobId/eligibility", ...adminGuards, controller.getJobEligibility);
+  router.get("/jobs/:jobId/eligibility", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getJobEligibility);
   // Placement alert (in-app) to eligible students.
   router.post("/jobs/:jobId/announce", ...adminGuards, controller.announceJob);
 
   // Job Applications (PLC-004 / PLC-005)
   router.post("/jobs/:jobId/apply", ...studentGuards, controller.applyForJob);
   router.get("/applications/my", ...studentGuards, controller.getMyApplications);
-  router.get("/applications", ...adminGuards, controller.getApplications);
-  router.get("/jobs/:jobId/applications", ...adminGuards, controller.getJobApplications);
+  router.get("/applications", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getApplications);
+  router.get("/jobs/:jobId/applications", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getJobApplications);
   router.patch("/applications/:id/status", ...adminGuards, controller.updateApplicationStatus);
-  router.get("/applications/:id/history", ...adminGuards, controller.getApplicationHistory);
+  router.get("/applications/:id/history", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getApplicationHistory);
   // Interview rounds (PLC-006)
-  router.get("/applications/:id/rounds", ...adminGuards, controller.getInterviewRounds);
+  router.get("/applications/:id/rounds", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getInterviewRounds);
   router.post("/applications/:id/rounds", ...adminGuards, controller.createInterviewRound);
   router.patch("/rounds/:id", ...adminGuards, controller.updateInterviewRound);
   // Offers (PLC-007, without the letter file)
-  router.get("/offers", ...adminGuards, controller.getOffers);
-  router.get("/applications/:id/offers", ...adminGuards, controller.getApplicationOffers);
+  router.get("/offers", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getOffers);
+  router.get("/applications/:id/offers", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getApplicationOffers);
   router.post("/applications/:id/offers", ...adminGuards, controller.createOffer);
 
   // Mock Interviews (PLC-009 / PLC-010)
   router.get("/mock-interviews/my", ...studentGuards, controller.getMyMockInterviews);
   router.get("/mock-interviews/teacher", ...teacherGuards, controller.getTeacherMockInterviews);
-  router.get("/mock-interviews/all", ...adminGuards, controller.getAllMockInterviews);
+  router.get("/mock-interviews/all", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getAllMockInterviews);
   router.post("/mock-interviews/schedule", ...authGuards, controller.scheduleMockInterview);
   router.post("/mock-interviews/:id/evaluate", ...teacherGuards, controller.evaluateMockInterview);
 
@@ -82,14 +83,14 @@ export function createPlacementRoutes(options: PlacementRoutesOptions): Router {
   // Placement Records (PLC-008)
   // Placement records name individual students, so they are not public: no
   // approved requirement exposes them (Admin / Super Admin only).
-  router.get("/records", ...adminGuards, controller.getPlacements);
+  router.get("/records", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getPlacements);
   router.post("/records", ...adminGuards, controller.createPlacement);
   router.patch("/records/:id/verify", ...adminGuards, controller.verifyPlacement);
 
   // Analytics (PLC-013) and read-only package data
-  router.get("/analytics", ...adminGuards, controller.getAnalytics);
-  router.get("/packages", ...adminGuards, controller.getPackages);
-  router.get("/student-packages", ...adminGuards, controller.getStudentPackages);
+  router.get("/analytics", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getAnalytics);
+  router.get("/packages", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getPackages);
+  router.get("/student-packages", ...adminGuards, requirePermission(PERMISSIONS.PLACEMENT_VIEW), controller.getStudentPackages);
 
   return router;
 }

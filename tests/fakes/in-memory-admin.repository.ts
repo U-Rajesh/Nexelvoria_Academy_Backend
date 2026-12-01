@@ -1,3 +1,4 @@
+import { ALL_PERMISSIONS, NORMAL_ADMIN_PERMISSIONS } from "../../src/modules/auth/permissions";
 import type { EntityId } from "../../src/contracts/identifier.contract";
 import type { UserStatus } from "../../src/contracts/user.contract";
 import { DuplicateRecordError, RecordNotFoundError } from "../../src/repositories/repository.errors";
@@ -17,19 +18,26 @@ import type {
   AdminProfile,
   AuditLogRecord,
   BatchRecord,
+  CreateInstituteInput,
   DashboardStats,
   EnrollmentAdminRecord,
   FinancialOverrideRecord,
   GlobalRoleRecord,
+  InstituteRecord,
   InstituteSettingsRecord,
   RefundRecord,
+  SuperAdminAccountProfile,
   SuperAdminDashboardStats,
+  TransferSuperAdminOwnershipInput,
+  UpdateInstituteInput,
+  UpdateSuperAdminProfileInput,
   AdminCreatedStudent,
 } from "../../src/modules/admin/admin.types";
 import type { Student } from "../../src/modules/students/student.types";
 import type { Teacher } from "../../src/modules/teachers/teacher.types";
 
 export class InMemoryAdminRepository implements AdminRepository {
+  public supportsInstituteTenancy = true;
   public admins: AdminProfile[] = [];
   public batches: BatchRecord[] = [];
   public enrollments: EnrollmentAdminRecord[] = [];
@@ -40,6 +48,15 @@ export class InMemoryAdminRepository implements AdminRepository {
   public financialOverrides: FinancialOverrideRecord[] = [];
   public roles: GlobalRoleRecord[] = [];
   public teachers: Teacher[] = [];
+  public institutes: InstituteRecord[] = [
+    {
+      id: "1",
+      code: "NXA001",
+      name: "Nexelvoria Academy",
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    },
+  ];
   public batchStudentsMap: Map<string, Student[]> = new Map();
   public teacherAllocationsMap: Map<string, string[]> = new Map(); // batchId -> teacherUserIds
 
@@ -70,7 +87,7 @@ export class InMemoryAdminRepository implements AdminRepository {
         description: "Full system authority",
         isSystemRole: true,
         isActive: true,
-        permissions: ["all"],
+        permissions: [],
         createdAt: new Date().toISOString(),
       },
       {
@@ -80,20 +97,29 @@ export class InMemoryAdminRepository implements AdminRepository {
         description: "Student, course, and batch management",
         isSystemRole: true,
         isActive: true,
-        permissions: ["manage_students", "manage_batches", "view_reports"],
+        permissions: [],
         createdAt: new Date().toISOString(),
       },
     ];
   }
 
-  async getDashboardStats(): Promise<DashboardStats> {
+  async getDashboardStats(instituteId?: string): Promise<DashboardStats> {
+    const batches = instituteId
+      ? this.batches.filter((b) => (b as any).instituteId === instituteId)
+      : this.batches;
+    const teachers = instituteId
+      ? this.teachers.filter((t) => (t as any).instituteId === instituteId)
+      : this.teachers;
+    const enrollments = instituteId
+      ? this.enrollments.filter((e) => (e as any).instituteId === instituteId)
+      : this.enrollments;
     return {
       totalStudents: 120,
       activeStudents: 105,
       pendingApprovals: 5,
       totalCourses: 8,
-      activeBatches: this.batches.length,
-      totalTeachers: this.teachers.length,
+      activeBatches: batches.length,
+      totalTeachers: teachers.length,
       totalRevenueINR: 5400000,
       revenueFinancialYearINR: 1200000,
       financialYearLabel: financialYearLabel(),
@@ -103,7 +129,7 @@ export class InMemoryAdminRepository implements AdminRepository {
       activePlacements: 14,
       supportTicketsCount: 3,
       systemAlertsCount: 0,
-      totalEnrollments: this.enrollments.length,
+      totalEnrollments: enrollments.length,
       placementsCount: 28,
     };
   }
@@ -166,6 +192,7 @@ export class InMemoryAdminRepository implements AdminRepository {
     permissions?: string[] | undefined;
     adminLevel?: string | undefined;
     employeeCode?: string | undefined;
+    instituteId?: EntityId | undefined;
   }, audit?: StaffAudit): Promise<AdminProfile> {
     if (this.admins.some((a) => a.email.toLowerCase() === input.email.toLowerCase())) {
       throw new DuplicateRecordError("user", "email", input.email.toLowerCase());
@@ -182,9 +209,10 @@ export class InMemoryAdminRepository implements AdminRepository {
       role: "admin",
       status: "active",
       department: input.department ?? "Admissions & Operations",
-      permissions: input.permissions ?? ["manage_students", "approve_students"],
+      permissions: input.permissions ?? [...NORMAL_ADMIN_PERMISSIONS],
       employeeCode: input.employeeCode ?? `EMP-${Date.now().toString().slice(-4)}`,
       adminLevel: input.adminLevel ?? "General",
+      instituteId: input.instituteId ? String(input.instituteId) : undefined,
       createdAt: new Date().toISOString(),
     };
     this.admins.push(admin);
@@ -236,7 +264,7 @@ export class InMemoryAdminRepository implements AdminRepository {
     this.passwordHashes.set(id, passwordHash);
   }
 
-  async findBatches(filter?: { courseId?: string | undefined; status?: string | undefined }): Promise<BatchRecord[]> {
+  async findBatches(filter?: { courseId?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<BatchRecord[]> {
     return this.batches.filter((b) => {
       if (filter?.courseId && b.courseId !== filter.courseId) return false;
       if (filter?.status && b.status.toLowerCase() !== filter.status.toLowerCase()) return false;
@@ -257,7 +285,7 @@ export class InMemoryAdminRepository implements AdminRepository {
     capacity?: number | undefined;
     scheduleDescription?: string | undefined;
   }, audit?: StaffAudit): Promise<BatchRecord> {
-    const id = `batch-${this.batches.length + 1}`;
+    const id = (input as any).id ? String((input as any).id) : String(100 + this.batches.length + 1);
     await this.staffAudit(audit, id);
     const batch: BatchRecord = {
       id,
@@ -271,6 +299,7 @@ export class InMemoryAdminRepository implements AdminRepository {
       status: "upcoming",
       timeZoneId: "Asia/Kolkata",
       currentEnrollments: 0,
+      instituteId: (input as any).instituteId ? String((input as any).instituteId) : undefined,
       createdAt: new Date().toISOString(),
     };
     this.batches.push(batch);
@@ -387,6 +416,7 @@ export class InMemoryAdminRepository implements AdminRepository {
     courseId?: string | undefined;
     batchId?: string | undefined;
     status?: string | undefined;
+    instituteId?: string | undefined;
   }): Promise<EnrollmentAdminRecord[]> {
     return this.enrollments.filter((e) => {
       if (filter?.studentId && e.studentUserId !== filter.studentId) return false;
@@ -766,8 +796,47 @@ export class InMemoryAdminRepository implements AdminRepository {
   }
 
   async findRoles(): Promise<GlobalRoleRecord[]> {
-    // Mirrors the SQL adapter: no permission catalog yet, so no permissions.
-    return this.roles.map((r) => ({ ...r, permissions: [] }));
+    return this.roles.map((r) => ({ ...r, permissions: [...r.permissions] }));
+  }
+
+  async getUserPermissions(userId: EntityId): Promise<string[]> {
+    const admin = this.admins.find((a) => String(a.id) === String(userId) || String(a.userId) === String(userId));
+    if (admin) {
+      if (admin.role === "super_admin") return [...ALL_PERMISSIONS];
+      if (admin.permissions !== undefined) return [...admin.permissions];
+      return [...NORMAL_ADMIN_PERMISSIONS];
+    }
+    return [...NORMAL_ADMIN_PERMISSIONS];
+  }
+
+  async getRolePermissions(roleId: EntityId): Promise<string[]> {
+    const role = this.roles.find((r) => String(r.id) === String(roleId));
+    return role ? [...role.permissions] : [];
+  }
+
+  async updateRolePermissions(
+    roleId: EntityId,
+    permissions: string[],
+    audit?: StaffAudit,
+  ): Promise<GlobalRoleRecord> {
+    const idx = this.roles.findIndex((r) => String(r.id) === String(roleId));
+    if (idx === -1) throw new RecordNotFoundError("role", roleId);
+    const role = this.roles[idx];
+    if (!role) throw new RecordNotFoundError("role", roleId);
+    if (role.roleCode === "super_admin") {
+      throw new AdminRuleViolationError(
+        "SUPER_ADMIN_ROLE_IMMUTABLE",
+        "The Super Admin role permissions are system-defined and cannot be modified.",
+        422,
+      );
+    }
+    await this.staffAudit(audit, roleId);
+    const updated: GlobalRoleRecord = {
+      ...role,
+      permissions: [...permissions],
+    };
+    this.roles[idx] = updated;
+    return updated;
   }
 
   /** User ids the fake treats as locked out (FailedLoginAttempts / IsLocked / LockoutUntil set). */
@@ -780,7 +849,7 @@ export class InMemoryAdminRepository implements AdminRepository {
     this.lockedUserIds.delete(userId);
   }
 
-  async findTeachers(filter?: { search?: string | undefined; status?: string | undefined }): Promise<Teacher[]> {
+  async findTeachers(filter?: { search?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<Teacher[]> {
     return this.teachers.filter((t) => {
       if (filter?.status && t.status !== filter.status) return false;
       if (filter?.search) {
@@ -852,8 +921,9 @@ export class InMemoryAdminRepository implements AdminRepository {
     experienceYears?: number | undefined;
     qualifications?: string | undefined;
     bio?: string | undefined;
+    instituteId?: EntityId | undefined;
   }, audit?: StaffAudit): Promise<Teacher> {
-    const id = `tch-${this.teachers.length + 1}`;
+    const id = (input as any).id ? String((input as any).id) : String(500 + this.teachers.length + 1);
     await this.staffAudit(audit, id);
     const teacher: Teacher = {
       id,
@@ -867,6 +937,7 @@ export class InMemoryAdminRepository implements AdminRepository {
       experienceYears: input.experienceYears ?? 0,
       bio: input.bio ?? "",
       qualifications: input.qualifications ?? "",
+      instituteId: input.instituteId ? String(input.instituteId) : undefined,
       assignedCourseIds: [],
       assignedBatchIds: [],
       rating: 5.0,
@@ -943,5 +1014,196 @@ export class InMemoryAdminRepository implements AdminRepository {
       throw err;
     }
     return { record: { ...t }, changed: true };
+  }
+
+  // Institute Management
+  async findInstitutes(): Promise<InstituteRecord[]> {
+    return [...this.institutes];
+  }
+
+  async findInstituteById(id: EntityId): Promise<InstituteRecord | null> {
+    return this.institutes.find((i) => i.id === String(id) || i.code === String(id)) ?? null;
+  }
+
+  async createInstitute(data: CreateInstituteInput, _actorUserId: EntityId): Promise<InstituteRecord> {
+    if (this.institutes.some((i) => i.code.toLowerCase() === data.code.trim().toLowerCase())) {
+      throw new DuplicateRecordError("institute", "code", data.code);
+    }
+    const id = String(this.institutes.length + 1);
+    const inst: InstituteRecord = {
+      id,
+      code: data.code.trim(),
+      name: data.name.trim(),
+      email: data.email?.trim(),
+      mobileNumber: data.mobileNumber?.trim(),
+      address: data.address?.trim(),
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    };
+    this.institutes.push(inst);
+    return inst;
+  }
+
+  async updateInstitute(id: EntityId, data: UpdateInstituteInput, _actorUserId: EntityId): Promise<InstituteRecord> {
+    const existing = await this.findInstituteById(id);
+    if (!existing) throw new RecordNotFoundError("institute", id);
+    if (data.name !== undefined) existing.name = data.name.trim();
+    if (data.email !== undefined) existing.email = data.email?.trim();
+    if (data.mobileNumber !== undefined) existing.mobileNumber = data.mobileNumber?.trim();
+    if (data.address !== undefined) existing.address = data.address?.trim();
+    existing.updatedAt = new Date().toISOString();
+    return { ...existing };
+  }
+
+  async setInstituteStatus(id: EntityId, isActive: boolean, _actorUserId: EntityId): Promise<InstituteRecord> {
+    const existing = await this.findInstituteById(id);
+    if (!existing) throw new RecordNotFoundError("institute", id);
+    existing.isActive = isActive;
+    existing.updatedAt = new Date().toISOString();
+    return { ...existing };
+  }
+
+  public superAdminProfile?: SuperAdminAccountProfile | undefined;
+
+  async getSuperAdminProfile(userId: EntityId): Promise<SuperAdminAccountProfile | null> {
+    if (this.superAdminProfile && (this.superAdminProfile.id === userId || this.superAdminProfile.publicUserId === userId)) {
+      return { ...this.superAdminProfile };
+    }
+    const admin = this.admins.find((a) => (a.id === userId || a.userId === userId) && a.role === "super_admin");
+    if (admin) {
+      return {
+        id: admin.id,
+        publicUserId: admin.userId,
+        name: admin.name,
+        email: admin.email,
+        mobile: admin.mobile,
+        employeeCode: admin.employeeCode || "SUPER-001",
+        role: "super_admin",
+        adminLevel: "super_admin",
+        createdAt: admin.createdAt,
+        updatedAt: admin.createdAt,
+      };
+    }
+    const defaultProfile: SuperAdminAccountProfile = {
+      id: String(userId),
+      publicUserId: `usr-super-${userId}`,
+      name: "SuperAdmin Root",
+      email: "super.root@test.local",
+      mobile: "9876543213",
+      employeeCode: "SUPER-001",
+      role: "super_admin",
+      adminLevel: "super_admin",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    this.superAdminProfile = defaultProfile;
+    return { ...defaultProfile };
+  }
+
+  async updateSuperAdminProfile(
+    userId: EntityId,
+    input: UpdateSuperAdminProfileInput,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    if (input.mobile && input.mobile.trim() !== existing.mobile) {
+      if (this.admins.some((a) => a.id !== existing.id && a.mobile === input.mobile?.trim())) {
+        throw new DuplicateRecordError("user", "mobile", input.mobile.trim());
+      }
+    }
+
+    await this.staffAudit(audit, existing.id);
+
+    const updated: SuperAdminAccountProfile = {
+      ...existing,
+      name: input.name?.trim() ?? existing.name,
+      mobile: input.mobile?.trim() ?? existing.mobile,
+      employeeCode: input.employeeCode?.trim() ?? existing.employeeCode,
+      updatedAt: new Date().toISOString(),
+    };
+    this.superAdminProfile = updated;
+
+    const adm = this.admins.find((a) => a.id === existing.id || a.userId === existing.id);
+    if (adm) {
+      adm.name = updated.name;
+      adm.mobile = updated.mobile;
+      adm.employeeCode = updated.employeeCode;
+    }
+
+    return { ...updated };
+  }
+
+  async updateSuperAdminEmail(
+    userId: EntityId,
+    newEmail: string,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    const norm = newEmail.trim().toLowerCase();
+    if (this.admins.some((a) => a.id !== existing.id && a.email.toLowerCase() === norm)) {
+      throw new DuplicateRecordError("user", "email", newEmail.trim());
+    }
+
+    await this.staffAudit(audit, existing.id);
+
+    const updated: SuperAdminAccountProfile = {
+      ...existing,
+      email: norm,
+      updatedAt: new Date().toISOString(),
+    };
+    this.superAdminProfile = updated;
+
+    const adm = this.admins.find((a) => a.id === existing.id || a.userId === existing.id);
+    if (adm) {
+      adm.email = norm;
+    }
+
+    return { ...updated };
+  }
+
+  async transferSuperAdminOwnership(
+    userId: EntityId,
+    input: TransferSuperAdminOwnershipInput,
+    audit?: StaffAudit,
+  ): Promise<SuperAdminAccountProfile> {
+    const existing = await this.getSuperAdminProfile(userId);
+    if (!existing) throw new RecordNotFoundError("super_admin", userId);
+
+    const normEmail = input.newOwnerEmail.trim().toLowerCase();
+    const normMobile = input.newOwnerMobile.trim();
+    if (this.admins.some((a) => a.id !== existing.id && a.email.toLowerCase() === normEmail)) {
+      throw new DuplicateRecordError("user", "email", input.newOwnerEmail);
+    }
+    if (this.admins.some((a) => a.id !== existing.id && a.mobile === normMobile)) {
+      throw new DuplicateRecordError("user", "mobile", input.newOwnerMobile);
+    }
+
+    await this.staffAudit(audit, existing.id);
+
+    this.passwordHashes.set(existing.id, input.newPasswordHash);
+
+    const updated: SuperAdminAccountProfile = {
+      ...existing,
+      name: input.newOwnerName.trim(),
+      email: normEmail,
+      mobile: normMobile,
+      employeeCode: input.newOwnerEmployeeCode?.trim() ?? existing.employeeCode,
+      updatedAt: new Date().toISOString(),
+    };
+    this.superAdminProfile = updated;
+
+    const adm = this.admins.find((a) => a.id === existing.id || a.userId === existing.id);
+    if (adm) {
+      adm.name = updated.name;
+      adm.email = normEmail;
+      adm.mobile = normMobile;
+      adm.employeeCode = updated.employeeCode;
+    }
+
+    return { ...updated };
   }
 }

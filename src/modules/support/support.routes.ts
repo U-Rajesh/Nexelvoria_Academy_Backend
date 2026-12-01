@@ -2,7 +2,8 @@ import { Router, type RequestHandler } from "express";
 import { SupportController } from "./support.controller";
 import { SupportService } from "./support.service";
 import type { SupportRepository } from "./support.repository";
-import { requireAuthAllowingLimitedStudent, requireRoles } from "../../middleware/authorize.middleware";
+import { requireAuthAllowingLimitedStudent, requirePermission, requireRoles } from "../../middleware/authorize.middleware";
+import { PERMISSIONS } from "../auth/permissions";
 import { ADMIN_ROLES, SUPER_ADMIN_ONLY } from "../../contracts/user.contract";
 import { validate } from "../../middleware/validate.middleware";
 import {
@@ -53,30 +54,30 @@ export function createSupportRoutes(options: SupportRoutesOptions): Router {
   router.post("/messages", ...ownDataGuards, validate({ body: sendMessageSchema }), controller.sendMessage);
 
   // Admin ticket endpoints
-  router.get("/admin/tickets", ...adminGuards, controller.getAllTickets);
-  router.patch("/admin/tickets/:id/status", ...adminGuards, controller.updateTicketStatus);
+  router.get("/admin/tickets", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_VIEW), controller.getAllTickets);
+  router.patch("/admin/tickets/:id/status", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_MANAGE), controller.updateTicketStatus);
   // SUP-005: full status history of a ticket.
-  router.get("/admin/tickets/:id/history", ...adminGuards, validate({ params: ticketIdParamsSchema }), controller.getTicketStatusHistory);
+  router.get("/admin/tickets/:id/history", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_VIEW), validate({ params: ticketIdParamsSchema }), controller.getTicketStatusHistory);
 
   // SUP-006: ticket categories (Admin and Super Admin; deactivate instead of delete).
-  router.get("/admin/categories", ...adminGuards, controller.getAllCategories);
-  router.post("/admin/categories", ...adminGuards, validate({ body: createCategorySchema }), controller.createCategory);
-  router.patch("/admin/categories/:id", ...adminGuards, validate({ params: categoryIdParamsSchema, body: updateCategorySchema }), controller.updateCategory);
+  router.get("/admin/categories", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_VIEW), controller.getAllCategories);
+  router.post("/admin/categories", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_MANAGE), validate({ body: createCategorySchema }), controller.createCategory);
+  router.patch("/admin/categories/:id", ...adminGuards, requirePermission(PERMISSIONS.SUPPORT_MANAGE), validate({ params: categoryIdParamsSchema, body: updateCategorySchema }), controller.updateCategory);
 
   // Notifications
   router.get("/notifications/my", ...ownDataGuards, controller.getMyNotifications);
   router.patch("/notifications/:id/read", ...ownDataGuards, controller.markAsRead);
   router.post("/notifications/read-all", ...ownDataGuards, controller.markAllAsRead);
-  router.post("/notifications/send", ...adminGuards, controller.sendNotification);
-  router.post("/notifications/broadcast", ...adminGuards, controller.broadcast);
+  router.post("/notifications/send", ...adminGuards, requirePermission(PERMISSIONS.NOTIFICATION_CREATE), controller.sendNotification);
+  router.post("/notifications/broadcast", ...superAdminGuards, controller.broadcast);
   // COM-008: every notification sent, across recipients (Admin view).
-  router.get("/admin/notifications", ...adminGuards, validate({ query: notificationHistoryQuerySchema }), controller.getNotificationHistory);
+  router.get("/admin/notifications", ...adminGuards, requirePermission(PERMISSIONS.NOTIFICATION_VIEW), validate({ query: notificationHistoryQuerySchema }), controller.getNotificationHistory);
 
   // Audit Logs (admin/super_admin)
-  router.get("/admin/audit-logs", ...adminGuards, controller.getAuditLogs);
+  router.get("/admin/audit-logs", ...adminGuards, requirePermission(PERMISSIONS.AUDIT_VIEW), controller.getAuditLogs);
 
   // System Configuration (super_admin / admin read)
-  router.get("/admin/system-config", ...adminGuards, controller.getSettings);
+  router.get("/admin/system-config", ...adminGuards, requirePermission(PERMISSIONS.SETTINGS_VIEW), controller.getSettings);
   router.put("/admin/system-config", ...superAdminGuards, controller.updateSetting);
 
   return router;

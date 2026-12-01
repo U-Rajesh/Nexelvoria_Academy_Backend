@@ -30,6 +30,10 @@ class MockSqlRequest {
       rowsAffected: r.rowsAffected ?? [1],
     };
   }
+
+  async execute<T = unknown>(procedure: string): Promise<{ recordset: T[]; rowsAffected: number[] }> {
+    return this.query<T>(`EXEC ${procedure}`);
+  }
 }
 
 const createMockPool = (
@@ -316,18 +320,27 @@ describe("SqlServerAdminRepository (unit with mock pool)", () => {
     };
 
     const pool = createMockPool((q) => {
-      if (q.includes("INSERT INTO dbo.NXA_Batches")) return { recordset: [{ BatchId: 101 }] };
+      if (q.includes("INSERT INTO dbo.NXA_Batches") || q.includes("USP_NXA_Create_Batch")) return { recordset: [{ BatchId: 101 }] };
       return { recordset: [mockBatchRow], rowsAffected: [1] };
     });
 
     const repo = new SqlServerAdminRepository(pool);
 
-    const created = await repo.createBatch({
-      courseId: "5",
-      batchCode: "BAT-PY-01",
-      batchName: "Python Full Stack Spring 2026",
-      capacity: 45,
-    });
+    const created = await repo.createBatch(
+      {
+        courseId: "5",
+        batchCode: "BAT-PY-01",
+        batchName: "Python Full Stack Spring 2026",
+        capacity: 45,
+      },
+      {
+        actorUserId: "201",
+        actionType: "CREATE_BATCH",
+        moduleCode: "BATCH_MGMT",
+        entityName: "Batch",
+        details: "Created batch",
+      },
+    );
     assert.equal(created.id, "101");
     assert.equal(created.batchCode, "BAT-PY-01");
 
@@ -373,9 +386,8 @@ describe("SqlServerAdminRepository (unit with mock pool)", () => {
         assert.match(q, /NXA_UserRoles/, "teacher role resolved through NXA_UserRoles");
         return { recordset: [{ AccountStatus: "active" }] };
       }
-      if (q.includes("INSERT INTO dbo.NXA_TeacherAllocations")) {
+      if (q.includes("INSERT INTO dbo.NXA_TeacherAllocations") || q.includes("USP_NXA_Assign_Teacher")) {
         allocated = true;
-        assert.match(q, /CourseId/);
         return { recordset: [{ AlreadyAllocated: false }] };
       }
       if (q.includes("UPDATE dbo.NXA_TeacherAllocations")) {

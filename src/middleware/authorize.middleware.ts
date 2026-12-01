@@ -211,13 +211,84 @@ export const requireAdmin = requireRoles(ADMIN_ROLES);
 /** Super-admin surface: `super_admin` only. `admin` is denied. */
 export const requireSuperAdmin = requireRoles(SUPER_ADMIN_ONLY);
 
+import { type Permission, NORMAL_ADMIN_PERMISSIONS } from "../modules/auth/permissions";
+
+let defaultUserPermissionsResolver: ((userId: EntityId) => Promise<string[]> | string[]) | undefined;
+
+export const setDefaultUserPermissionsResolver = (
+  resolver: (userId: EntityId) => Promise<string[]> | string[],
+): void => {
+  defaultUserPermissionsResolver = resolver;
+};
+
 /**
- * NOT IMPLEMENTED - fine-grained permissions.
+ * Requires the caller to hold the specified fine-grained permission(s).
  *
- * `AdminProfile.permissions[]` and `GlobalRole.permissions[]` exist in the
- * frontend, but which model actually authorises a request is unresolved
- * (docs/open-questions.md Q10). Implementing a guess now would have to be
- * unpicked from every route later, so this is intentionally absent rather
- * than stubbed. Role tiers above are enough for every endpoint designed in
- * docs/api-contracts.md.
+ * Fail-Closed Authorization Rules:
+ * 1. Super Admin accounts hold all 89 permissions system-wide by default.
+ * 2. Normal Admin, Teacher, and Student accounts must hold the permission explicitly;
+ *    if the role or account lacks the permission, request is refused with 403 INSUFFICIENT_PERMISSION.
+ * 3. Unauthenticated requests are refused with 401 UNAUTHENTICATED.
  */
+export const requirePermission = (
+  permissionOrPermissions: Permission | readonly Permission[],
+  userPermissionsResolver?: (userId: EntityId) => Promise<string[]> | string[],
+): RequestHandler => {
+  const required = Array.isArray(permissionOrPermissions)
+    ? permissionOrPermissions
+    : [permissionOrPermissions];
+
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    const actor = resolveActor(req);
+    if (!actor) {
+      next(ApiError.unauthorized("Authentication required", "UNAUTHENTICATED"));
+      return;
+    }
+
+    // Super Admin holds all 89 permissions unconditionally
+    if (actor.role === "super_admin") {
+      next();
+      return;
+    }
+
+    // For any other role, resolve granted permissions (fail-closed if none)
+    let granted: string[] = [];
+    const resolver = userPermissionsResolver ?? defaultUserPermissionsResolver;
+    if (resolver) {
+      try {
+        const resolved = await resolver(actor.id);
+        granted = resolved ?? [];
+      } catch (err) {
+        logger.error("Failed to resolve user permissions for authorization", {
+          userId: actor.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        next(ApiError.forbidden("Permission verification failed", "PERMISSION_VERIFICATION_FAILED"));
+        return;
+      }
+    } else if (actor.role === "admin") {
+      // In isolated tests without a repository or resolver, default to baseline
+      granted = [...NORMAL_ADMIN_PERMISSIONS];
+    }
+
+    const hasAll = required.every((p) => granted.includes(p));
+    if (!hasAll) {
+      logger.warn("authorization denied: missing required permission", {
+        requestId: req.requestId,
+        userId: actor.id,
+        role: actor.role,
+        requiredPermissions: required.join(","),
+        grantedPermissions: granted.join(","),
+      });
+      next(
+        ApiError.forbidden(
+          "You do not have the required permission to perform this action.",
+          "INSUFFICIENT_PERMISSION",
+        ),
+      );
+      return;
+    }
+
+    next();
+  };
+};

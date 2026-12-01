@@ -69,6 +69,10 @@ export class ApiError extends Error {
     return new ApiError(HttpStatus.CONFLICT, message, code);
   }
 
+  static unprocessable(message: string, code = "UNPROCESSABLE_ENTITY"): ApiError {
+    return new ApiError(HttpStatus.UNPROCESSABLE_ENTITY, message, code);
+  }
+
   static tooManyRequests(
     message = "Too many requests. Please try again later.",
     code = "TOO_MANY_REQUESTS",

@@ -930,6 +930,7 @@ describe("Batch 4: Admin & Super Admin Endpoints Integration", () => {
           mobile: "9876599881",
           department: "Examination Department",
           permissions: ["manage_tests", "view_reports"],
+          instituteId: "1",
         },
         {
           headers: {
@@ -997,7 +998,7 @@ describe("Batch 4: Admin & Super Admin Endpoints Integration", () => {
         const token = await getToken(superAdminUserId, "super_admin");
         const res = await server.post(
           "/api/v1/super-admin/admins",
-          { name: "Lakshmi Iyer", email: "Lakshmi.Iyer@nexelvoria.edu.in", mobile: "9876500001" },
+          { name: "Lakshmi Iyer", email: "Lakshmi.Iyer@nexelvoria.edu.in", mobile: "9876500001", instituteId: "1" },
           auth(token),
         );
         assert.equal(res.status, 201);
@@ -1016,7 +1017,7 @@ describe("Batch 4: Admin & Super Admin Endpoints Integration", () => {
         const token = await getToken(superAdminUserId, "super_admin");
         const res = await server.post(
           "/api/v1/super-admin/admins",
-          { name: "Lakshmi Two", email: "lakshmi.iyer@nexelvoria.edu.in", mobile: "9876500002" },
+          { name: "Lakshmi Two", email: "lakshmi.iyer@nexelvoria.edu.in", mobile: "9876500002", instituteId: "1" },
           auth(token),
         );
         assert.equal(res.status, 409);

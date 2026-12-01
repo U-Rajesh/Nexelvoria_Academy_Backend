@@ -368,15 +368,17 @@ describe("auth flow: registration -> email verification -> student login", () =>
     assert.notEqual(res.status, 200, "a consumed challenge must not verify again");
   });
 
-  it("step 5 - login AFTER verification succeeds with limited access (CL-001 decision 1)", async () => {
-    // Formerly refused with ACCOUNT_PENDING_APPROVAL. CL-001: a student with a
-    // verified email may sign in while approval is pending; authorization then
-    // restricts them to the allowlisted endpoints (covered in student-access tests).
+  it("step 5 - login AFTER verification is refused with ACCOUNT_PENDING_APPROVAL (BR-002)", async () => {
     const res = await login("ananya@test.local");
 
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 403);
     const body = await json(res);
-    assert.equal(body["success"], true);
+    assert.equal(body["error"], "ACCOUNT_PENDING_APPROVAL");
+    assert.equal(
+      body["message"],
+      "Your email is verified and your registration is awaiting administrator approval.",
+    );
+    assert.equal(body["data"], undefined, "no session or token data issued");
   });
 
   it("step 6 - Admin approval (standing in for the admin action; no separate activation)", async () => {

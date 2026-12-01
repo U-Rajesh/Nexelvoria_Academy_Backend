@@ -131,7 +131,12 @@ export type LoginFailureReason =
    * The credential or user state could not be established, or a session or
    * token could not be produced. Fail-closed catch-all.
    */
-  | "authentication_unavailable";
+  | "authentication_unavailable"
+  /**
+   * Normal Admin sign-in is blocked because mandatory multi-institute tenancy
+   * schema is not provisioned in the persistence layer.
+   */
+  | "institute_tenancy_unavailable";
 
 /** A successful login. */
 export interface LoginSuccess {
@@ -229,6 +234,10 @@ export interface LoginServiceDeps {
    * so the policy has one owner.
    */
   maxFailedLoginAttempts: number | (() => Promise<number>);
+  /**
+   * Whether multi-institute tenancy is supported. If false, Normal Admin sign-in is disabled.
+   */
+  supportsInstituteTenancy?: boolean | (() => boolean);
 }
 
 /** The ONLY status permitted to sign in. */
@@ -371,7 +380,15 @@ const resolvePending = async (
 const accountRefusal = async (
   user: User,
   students: StudentRepository | undefined,
+  tenancySupported?: boolean,
 ): Promise<PendingOutcome | null> => {
+  if (user.role === "admin" && tenancySupported === false) {
+    logger.warn("login refused: normal admin login blocked while institute isolation is unavailable", {
+      userId: user.id,
+    });
+    return { reason: "institute_tenancy_unavailable" };
+  }
+
   if (user.role === "student" && students !== undefined) {
     let student;
     try {
@@ -397,6 +414,8 @@ const accountRefusal = async (
         return { reason: "account_deactivated" };
       case "email_unverified":
         return { reason: "account_pending_verification", verificationTicket: issueVerificationTicket(user.id).ticket };
+      case "pending_approval":
+        return { reason: "account_pending_approval" };
       default:
         // Rejected, or no usable student profile. Not disclosed further.
         logger.info("login refused: student account not permitted", { userId: user.id, reason: decision.reason });
@@ -524,7 +543,11 @@ export const createLoginService = (deps: LoginServiceDeps): LoginService => {
       return { ok: false, reason: "account_locked" };
     }
 
-    const pending = await accountRefusal(freshUser, deps.students);
+    const tenancySupported =
+      typeof deps.supportsInstituteTenancy === "function"
+        ? deps.supportsInstituteTenancy()
+        : deps.supportsInstituteTenancy;
+    const pending = await accountRefusal(freshUser, deps.students, tenancySupported);
     const statusFailure = pending === null ? null : pending.reason;
 
     if (statusFailure !== null) {
@@ -638,7 +661,11 @@ export const createLoginService = (deps: LoginServiceDeps): LoginService => {
         return fail("account_locked");
       }
 
-      const snapshotPending = await accountRefusal(user, deps.students);
+      const tenancySupported =
+        typeof deps.supportsInstituteTenancy === "function"
+          ? deps.supportsInstituteTenancy()
+          : deps.supportsInstituteTenancy;
+      const snapshotPending = await accountRefusal(user, deps.students, tenancySupported);
       const snapshotStatusFailure = snapshotPending === null ? null : snapshotPending.reason;
 
       if (snapshotStatusFailure !== null) {
@@ -825,6 +852,7 @@ export const createLoginService = (deps: LoginServiceDeps): LoginService => {
           userId: finalGate.user.id,
           role: finalGate.user.role,
           sessionId,
+          instituteId: finalGate.user.instituteId,
         });
 
         logger.info("login succeeded", {

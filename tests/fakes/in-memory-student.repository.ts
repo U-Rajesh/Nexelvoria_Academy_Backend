@@ -175,6 +175,7 @@ export class InMemoryStudentRepository implements StudentRepository {
       email: user.email,
       mobile: user.mobile,
       status: user.status,
+      instituteId: user.instituteId ?? row.instituteId,
       createdAt: user.createdAt,
     };
 
@@ -274,6 +275,10 @@ export class InMemoryStudentRepository implements StudentRepository {
         filter.courseId !== undefined &&
         !student.enrolledCourseIds.includes(filter.courseId)
       ) {
+        return false;
+      }
+
+      if (filter.instituteId !== undefined && student.instituteId !== filter.instituteId) {
         return false;
       }
 
@@ -396,6 +401,7 @@ export class InMemoryStudentRepository implements StudentRepository {
       email: user.email,
       mobile: user.mobile,
       status: user.status,
+      instituteId: (user as any).instituteId ?? (profile as any).instituteId,
       ...(user.avatarUrl === undefined ? {} : { avatarUrl: user.avatarUrl }),
       createdAt: user.createdAt,
 

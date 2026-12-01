@@ -10,6 +10,7 @@ export const createAdminBodySchema = z.object({
   permissions: z.array(z.string().trim()).optional(),
   adminLevel: z.string().trim().max(20).optional(),
   employeeCode: z.string().trim().max(40).optional(),
+  instituteId: z.string().trim().min(1).max(40).optional(),
 });
 
 export type CreateAdminBody = z.infer<typeof createAdminBodySchema>;
@@ -243,6 +244,7 @@ export const createTeacherAdminBodySchema = z.object({
   experienceYears: z.coerce.number().min(0).max(100).optional(),
   qualifications: z.string().trim().max(200).optional(),
   bio: z.string().trim().max(4000).optional(),
+  instituteId: z.string().trim().min(1).max(40).optional(),
 });
 
 export type CreateTeacherAdminBody = z.infer<typeof createTeacherAdminBodySchema>;
@@ -305,3 +307,86 @@ export const placementRateQuerySchema = z
     to: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
   })
   .strict();
+
+export const createInstituteSchema = z.object({
+  code: z.string().trim().min(2).max(40),
+  name: z.string().trim().min(2).max(400),
+  email: z.string().trim().toLowerCase().email().optional(),
+  mobileNumber: z.string().trim().regex(MOBILE_PATTERN).optional(),
+  address: z.string().trim().max(1000).optional(),
+});
+
+export type CreateInstituteBody = z.infer<typeof createInstituteSchema>;
+
+export const updateInstituteSchema = z.object({
+  name: z.string().trim().min(2).max(400).optional(),
+  email: z.string().trim().toLowerCase().email().optional(),
+  mobileNumber: z.string().trim().regex(MOBILE_PATTERN).optional(),
+  address: z.string().trim().max(1000).optional(),
+});
+
+export type UpdateInstituteBody = z.infer<typeof updateInstituteSchema>;
+
+export const setInstituteStatusSchema = z.object({
+  isActive: z.boolean(),
+});
+
+export type SetInstituteStatusBody = z.infer<typeof setInstituteStatusSchema>;
+
+export const updateSuperAdminProfileSchema = z.object({
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(150).optional(),
+  mobile: z.string().trim().regex(MOBILE_PATTERN, "Mobile must be a valid 10-20 digit number").optional(),
+  employeeCode: z.string().trim().min(1).max(40).optional(),
+  currentPassword: z.string().min(1, "Current password is required to save changes"),
+});
+
+export type UpdateSuperAdminProfileBody = z.infer<typeof updateSuperAdminProfileSchema>;
+
+export const changeSuperAdminPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: z.string().min(8, "New password must be at least 8 characters").max(128),
+    confirmPassword: z.string().optional(),
+  })
+  .refine((data) => !data.confirmPassword || data.newPassword === data.confirmPassword, {
+    message: "New password and confirm password do not match",
+    path: ["confirmPassword"],
+  });
+
+export type ChangeSuperAdminPasswordBody = z.infer<typeof changeSuperAdminPasswordSchema>;
+
+export const requestEmailChangeSchema = z.object({
+  newEmail: z.string().trim().toLowerCase().email("Valid new email address is required").max(254),
+  currentPassword: z.string().min(1, "Current password is required to verify email change request"),
+});
+
+export type RequestEmailChangeBody = z.infer<typeof requestEmailChangeSchema>;
+
+export const verifyEmailChangeSchema = z.object({
+  newEmail: z.string().trim().toLowerCase().email("Valid new email address is required").max(254),
+  code: z.string().trim().regex(/^\d{6}$/, "Verification code must be 6 digits"),
+  currentPassword: z.string().min(1, "Current password is required to confirm email change"),
+});
+
+export type VerifyEmailChangeBody = z.infer<typeof verifyEmailChangeSchema>;
+
+export const initiateSuperAdminTransferSchema = z.object({
+  newOwnerName: z.string().trim().min(2, "New owner name must be at least 2 characters").max(150),
+  newOwnerEmail: z.string().trim().toLowerCase().email("Valid new owner email address is required").max(254),
+  newOwnerMobile: z.string().trim().regex(MOBILE_PATTERN, "New owner mobile must be a valid 10-20 digit number"),
+  newOwnerEmployeeCode: z.string().trim().max(40).optional(),
+  currentPassword: z.string().min(1, "Current Super Admin password is required to initiate ownership transfer"),
+});
+
+export type InitiateSuperAdminTransferBody = z.infer<typeof initiateSuperAdminTransferSchema>;
+
+export const completeSuperAdminTransferSchema = z.object({
+  newOwnerEmail: z.string().trim().toLowerCase().email().max(254),
+  code: z.string().trim().regex(/^\d{6}$/, "Transfer verification code must be 6 digits"),
+  newOwnerName: z.string().trim().min(2, "New owner name must be at least 2 characters").max(150),
+  newOwnerMobile: z.string().trim().regex(MOBILE_PATTERN, "New owner mobile must be a valid 10-20 digit number"),
+  newOwnerEmployeeCode: z.string().trim().max(40).optional(),
+  newPassword: z.string().min(8, "Password must be at least 8 characters").max(128),
+});
+
+export type CompleteSuperAdminTransferBody = z.infer<typeof completeSuperAdminTransferSchema>;

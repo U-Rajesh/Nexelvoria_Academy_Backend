@@ -118,10 +118,12 @@ describe("Admin support & notification frontend contract", () => {
       assert.equal(res.status, 201, audience.join(","));
       assert.equal(typeof (await json(res))["data"].recipientCount, "number");
     }
-    const teachers = await json(await server.post("/api/v1/support/notifications/broadcast", { audience: ["teacher"], title: "x1", messageBody: "yyyyy", notificationType: "announcement", priority: "normal" }, auth("admin")));
+    // Normal Admin is restricted with 403 (NOTIFICATION_BROADCAST is Super Admin only)
+    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { audience: ["teacher"], title: "x1", messageBody: "yyyyy", notificationType: "announcement", priority: "normal" }, auth("admin"))).status, 403);
+    const teachers = await json(await server.post("/api/v1/support/notifications/broadcast", { audience: ["teacher"], title: "x1", messageBody: "yyyyy", notificationType: "announcement", priority: "normal" }, auth("super_admin")));
     assert.equal(teachers["data"].recipientCount, 0, "zero is reported as zero, never as success to everyone");
     // The old screen's audiences ("all", "students", batch codes) are not accepted.
-    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { audience: ["all"], title: "x1", messageBody: "yyyyy" }, auth("admin"))).status, 422);
+    assert.equal((await server.post("/api/v1/support/notifications/broadcast", { audience: ["all"], title: "x1", messageBody: "yyyyy" }, auth("super_admin"))).status, 422);
   });
 
   it("broadcast history source: /admin/activity-logs accepts the moduleCode filter the frontend sends", async () => {

@@ -5,13 +5,19 @@ import type {
   AdminProfile,
   AuditLogRecord,
   BatchRecord,
+  CreateInstituteInput,
   DashboardStats,
   EnrollmentAdminRecord,
   FinancialOverrideRecord,
   GlobalRoleRecord,
+  InstituteRecord,
   InstituteSettingsRecord,
   RefundRecord,
+  SuperAdminAccountProfile,
   SuperAdminDashboardStats,
+  TransferSuperAdminOwnershipInput,
+  UpdateInstituteInput,
+  UpdateSuperAdminProfileInput,
 } from "./admin.types";
 import type { Student } from "../students/student.types";
 import type { Teacher } from "../teachers/teacher.types";
@@ -41,8 +47,8 @@ export class AdminRuleViolationError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    /** 422 for an invalid request, 409 for a state conflict (e.g. already decided). */
-    readonly status: 409 | 422 = 422,
+    /** 401 for missing actor identity, 403 for forbidden, 422 for an invalid request, 409 for a state conflict (e.g. already decided). */
+    readonly status: 401 | 403 | 409 | 422 = 422,
   ) {
     super(message);
     this.name = "AdminRuleViolationError";
@@ -64,7 +70,13 @@ export interface StaffAudit {
 }
 
 export interface AdminRepository {
-  getDashboardStats(): Promise<DashboardStats>;
+  /**
+   * Indicates whether the underlying persistence schema supports multi-institute tenancy
+   * and mandatory institute assignment for Normal Admins.
+   * When false or undefined, Normal Admin creation and unrestricted operations fail closed.
+   */
+  readonly supportsInstituteTenancy?: boolean;
+  getDashboardStats(instituteId?: string): Promise<DashboardStats>;
   /**
    * D15 cohort for [fromUtc, toUtc): distinct students with an enrollment
    * COMPLETED in the range, and how many of THOSE students have a placement
@@ -91,6 +103,7 @@ export interface AdminRepository {
     permissions?: string[] | undefined;
     adminLevel?: string | undefined;
     employeeCode?: string | undefined;
+    instituteId?: EntityId | undefined;
   }, audit?: StaffAudit): Promise<AdminProfile>;
   updateAdmin(
     id: EntityId,
@@ -110,8 +123,14 @@ export interface AdminRepository {
    */
   setAdminPassword(id: EntityId, passwordHash: string, audit?: StaffAudit): Promise<void>;
 
+  // Super Admin Account & Ownership Transfer
+  getSuperAdminProfile(userId: EntityId): Promise<SuperAdminAccountProfile | null>;
+  updateSuperAdminProfile(userId: EntityId, input: UpdateSuperAdminProfileInput, audit?: StaffAudit): Promise<SuperAdminAccountProfile>;
+  updateSuperAdminEmail(userId: EntityId, newEmail: string, audit?: StaffAudit): Promise<SuperAdminAccountProfile>;
+  transferSuperAdminOwnership(userId: EntityId, input: TransferSuperAdminOwnershipInput, audit?: StaffAudit): Promise<SuperAdminAccountProfile>;
+
   // Batch Management
-  findBatches(filter?: { courseId?: string | undefined; status?: string | undefined }): Promise<BatchRecord[]>;
+  findBatches(filter?: { courseId?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<BatchRecord[]>;
   findBatchById(id: EntityId): Promise<BatchRecord | null>;
   createBatch(input: {
     courseId: EntityId;
@@ -121,6 +140,7 @@ export interface AdminRepository {
     endDate?: string | undefined;
     capacity?: number | undefined;
     scheduleDescription?: string | undefined;
+    adminUserId?: string | undefined;
   }, audit?: StaffAudit): Promise<BatchRecord>;
   updateBatch(
     id: EntityId,
@@ -157,6 +177,7 @@ export interface AdminRepository {
     courseId?: string | undefined;
     batchId?: string | undefined;
     status?: string | undefined;
+    instituteId?: string | undefined;
   }): Promise<EnrollmentAdminRecord[]>;
   /**
    * Admin enrollment. Price comes from the course (ListPrice). Enforces: the
@@ -283,8 +304,10 @@ export interface AdminRepository {
   ): Promise<FinancialOverrideRecord>;
 
   // Global Roles & Permissions
-  /** NXA_Roles rows. Creating roles and mapping permissions wait for the verified catalog. */
   findRoles(): Promise<GlobalRoleRecord[]>;
+  getUserPermissions?(userId: EntityId): Promise<string[]>;
+  getRolePermissions?(roleId: EntityId): Promise<string[]>;
+  updateRolePermissions?(roleId: EntityId, permissions: string[], audit?: StaffAudit): Promise<GlobalRoleRecord>;
 
   // Student accounts (ADM-003)
   /**
@@ -315,7 +338,7 @@ export interface AdminRepository {
   // User Administration
   /** Clears the login lockout. Nothing locked: no write and no audit. */
   unlockUserAccount(userId: EntityId, audit?: StaffAudit): Promise<void>;
-  findTeachers(filter?: { search?: string | undefined; status?: string | undefined }): Promise<Teacher[]>;
+  findTeachers(filter?: { search?: string | undefined; status?: string | undefined; instituteId?: string | undefined }): Promise<Teacher[]>;
   createTeacherUser(input: {
     name: string;
     email: string;
@@ -326,6 +349,7 @@ export interface AdminRepository {
     experienceYears?: number | undefined;
     qualifications?: string | undefined;
     bio?: string | undefined;
+    instituteId?: EntityId | undefined;
   }, audit?: StaffAudit): Promise<Teacher>;
   /**
    * Edits name and profile fields of a teacher account, with its audit record,
@@ -353,4 +377,11 @@ export interface AdminRepository {
     reason: string | undefined,
     actorUserId: EntityId,
   ): Promise<{ record: Teacher; changed: boolean }>;
+
+  // Institute Management (Multi-Tenancy)
+  findInstitutes(): Promise<InstituteRecord[]>;
+  findInstituteById(id: EntityId): Promise<InstituteRecord | null>;
+  createInstitute(data: CreateInstituteInput, actorUserId: EntityId): Promise<InstituteRecord>;
+  updateInstitute(id: EntityId, data: UpdateInstituteInput, actorUserId: EntityId): Promise<InstituteRecord>;
+  setInstituteStatus(id: EntityId, isActive: boolean, actorUserId: EntityId): Promise<InstituteRecord>;
 }

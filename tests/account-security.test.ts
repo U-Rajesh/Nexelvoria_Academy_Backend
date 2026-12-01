@@ -179,6 +179,11 @@ describe("account security and teacher management endpoints", () => {
           dateOfBirth: "2003-04-12", gender: "male", fullAddress: "12-3-45 Ameerpet, Hyderabad, Telangana 500016",
         });
         await harness.students.markVerified(user.id, "email");
+        await harness.students.recordApprovalDecision(user.id, {
+          status: "approved",
+          decidedByUserId: "1",
+          decidedAt: new Date().toISOString(),
+        });
       }
       ids[role] = user.id;
     }

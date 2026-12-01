@@ -273,7 +273,11 @@ export const createAuthenticate = (deps: AuthenticateDeps): RequestHandler => {
             ...context,
             reason: decision.reason,
           });
-          next(ApiError.forbidden("This account cannot be used at the moment", "ACCOUNT_NOT_PERMITTED"));
+          const code = decision.reason === "pending_approval" ? "STUDENT_APPROVAL_PENDING" : "ACCOUNT_NOT_PERMITTED";
+          const message = decision.reason === "pending_approval"
+            ? "Your registration is awaiting Admin approval. This feature becomes available once you are approved."
+            : "This account cannot be used at the moment";
+          next(ApiError.forbidden(message, code));
           return;
         }
         studentAccess = decision.tier;
@@ -286,6 +290,7 @@ export const createAuthenticate = (deps: AuthenticateDeps): RequestHandler => {
         role: claims.role,
         sessionId: claims.sid,
         ...(studentAccess === undefined ? {} : { studentAccess }),
+        ...(claims.instituteId ? { instituteId: claims.instituteId } : {}),
       };
 
       // Best effort, and deliberately not awaited for correctness: an

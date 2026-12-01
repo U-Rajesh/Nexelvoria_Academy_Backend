@@ -255,7 +255,12 @@ export const resolveOtpDelivery = (
   customTransporter?: Transporter,
 ): OtpDeliveryPort => {
   const isProd = envSource["NODE_ENV"] === "production";
+  const isTest = envSource["NODE_ENV"] === "test";
   const useLoggingExplicit = envSource["USE_LOGGING_OTP"] === "true";
+
+  if (isTest || useLoggingExplicit) {
+    return createLoggingOtpDelivery();
+  }
 
   if (isProd) {
     const config = loadSmtpConfig(envSource, "production");

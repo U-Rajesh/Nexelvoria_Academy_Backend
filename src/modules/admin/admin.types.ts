@@ -1,3 +1,4 @@
+import type { EntityId } from "../../contracts/identifier.contract";
 import type { UserRole, UserStatus } from "../../contracts/user.contract";
 
 export interface AdminProfile {
@@ -12,8 +13,37 @@ export interface AdminProfile {
   permissions: string[];
   employeeCode?: string | undefined;
   adminLevel?: string | undefined;
+  instituteId?: string | undefined;
+  instituteName?: string | undefined;
   lastLoginIp?: string | undefined;
   createdAt: string;
+}
+
+export interface InstituteRecord {
+  id: string;
+  code: string;
+  name: string;
+  email?: string | undefined;
+  mobileNumber?: string | undefined;
+  address?: string | undefined;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string | undefined;
+}
+
+export interface CreateInstituteInput {
+  code: string;
+  name: string;
+  email?: string | undefined;
+  mobileNumber?: string | undefined;
+  address?: string | undefined;
+}
+
+export interface UpdateInstituteInput {
+  name?: string | undefined;
+  email?: string | undefined;
+  mobileNumber?: string | undefined;
+  address?: string | undefined;
 }
 
 export interface SuperAdminProfile extends AdminProfile {
@@ -36,6 +66,7 @@ export interface BatchRecord {
   currentEnrollments?: number | undefined;
   allocatedTeacherIds?: string[] | undefined;
   allocatedTeacherNames?: string[] | undefined;
+  instituteId?: string | undefined;
   createdAt: string;
   updatedAt?: string | undefined;
 }
@@ -232,4 +263,31 @@ export interface SuperAdminDashboardStats {
   activeCourseBatches: number;
   certificatesAwaitingSignoff: number | null;
   dataIntegrityStatus: "HEALTHY" | "DEGRADED" | "CRITICAL" | null;
+}
+
+export interface SuperAdminAccountProfile {
+  id: EntityId;
+  publicUserId: string;
+  name: string;
+  email: string;
+  mobile: string;
+  employeeCode: string;
+  role: "super_admin";
+  adminLevel: "super_admin";
+  createdAt: string;
+  updatedAt?: string | undefined;
+}
+
+export interface UpdateSuperAdminProfileInput {
+  name?: string | undefined;
+  mobile?: string | undefined;
+  employeeCode?: string | undefined;
+}
+
+export interface TransferSuperAdminOwnershipInput {
+  newOwnerName: string;
+  newOwnerEmail: string;
+  newOwnerMobile: string;
+  newOwnerEmployeeCode?: string | undefined;
+  newPasswordHash: string;
 }
